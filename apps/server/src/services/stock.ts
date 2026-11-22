@@ -282,6 +282,35 @@ export async function addPack(
   return { ...change, estimated: !given && estimate.source !== 'none' };
 }
 
+/**
+ * Packs of a product still waiting for a best-before (scanned before anyone knew what it was) get
+ * the usual estimate once the product has a shelf life (named, or linked to an ingredient), from the
+ * day each was added. Dates someone typed in are never touched: only packs with none.
+ */
+export async function estimateUndatedPacks(db: Db, auth: Auth, product: ProductRow, catalog?: Catalog): Promise<number> {
+  const undated = await db
+    .select({ item: stockItems, locationType: locations.type })
+    .from(stockItems)
+    .innerJoin(locations, eq(locations.id, stockItems.locationId))
+    .where(and(eq(stockItems.productId, product.id), eq(stockItems.householdId, auth.household.id), isNull(stockItems.bestBefore), isNull(stockItems.finishedAt)));
+  if (!undated.length) return 0;
+  const shelfLife = productShelfLife(product, catalog ?? (await loadCatalog(db, auth.household.id)));
+  let n = 0;
+  for (const { item, locationType } of undated) {
+    const estimate = estimateOnAdd({
+      today: item.addedOn,
+      locationType,
+      shelfLife,
+      learnedClosedDays: product.learnedClosedDays,
+      learnedFrozenDays: product.learnedFrozenDays,
+    });
+    if (!estimate.bestBefore) continue;
+    await db.update(stockItems).set({ bestBefore: estimate.bestBefore }).where(eq(stockItems.id, item.id));
+    n++;
+  }
+  return n;
+}
+
 /** Use some or all of a pack. */
 export async function usePack(deps: StockDeps, id: string, amount: UseAmount): Promise<StockChangeDto> {
   const { db, auth, now } = deps;

@@ -82,12 +82,13 @@ export function parseDumpLine(line: string, cols: Columns, country: string | nul
     salt: num(get('salt_100g')),
   };
   const brand = get('brands')?.split(',')[0]?.trim() || null;
-  const quantity = get('quantity')?.trim() || (num(get('product_quantity')) !== null ? `${num(get('product_quantity'))} g` : null);
+  const quantity = get('quantity')?.trim() || (num(get('product_quantity')) ? `${num(get('product_quantity'))} ${get('product_quantity_unit')?.trim() || 'g'}` : null);
   const categories = (get('categories_tags') ?? '')
     .split(',')
     .map((t) => t.trim())
     .filter(Boolean)
-    .slice(0, 20);
+    // Tags run from general to specific: keep the specific end.
+    .slice(-20);
   return {
     barcode: code,
     name: name.slice(0, 300),

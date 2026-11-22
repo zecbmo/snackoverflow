@@ -119,11 +119,25 @@ describe('parsePackQuantity', () => {
     ['2.27 l', { amount: 2.27, unit: 'l' }],
     ['2,27 L', { amount: 2.27, unit: 'l' }],
     ['1kg', { amount: 1, unit: 'kg' }],
-    ['4 x 125g', { amount: 500, unit: 'g' }],
-    ['6x330ml', { amount: 1980, unit: 'ml' }],
+    ['4 x 125g', { amount: 500, unit: 'g', items: 4, itemAmount: 125 }],
+    ['6x330ml', { amount: 1980, unit: 'ml', items: 6, itemAmount: 330 }],
     ['4 pints', { amount: 4, unit: 'pint_uk' }],
     ['12', { amount: 12, unit: 'count' }],
     ['400 g e', { amount: 400, unit: 'g' }],
+    // Real Open Food Facts quantities.
+    ['300 g ℮', { amount: 300, unit: 'g' }],
+    ['1litre', { amount: 1, unit: 'l' }],
+    ['2.272l', { amount: 2.272, unit: 'l' }],
+    ['125g x 4', { amount: 500, unit: 'g', items: 4, itemAmount: 125 }],
+    ['21 x 20.7g bars / 434.7g net', { amount: 434.7, unit: 'g', items: 21, itemAmount: 20.7 }],
+    ['6 smoked rashers, 200g', { amount: 200, unit: 'g' }],
+    ['200g (6 rashers)', { amount: 200, unit: 'g' }],
+    ['4.94 oz (140 g)', { amount: 4.94, unit: 'oz' }],
+    ['500 ml, 560 g', { amount: 500, unit: 'ml' }],
+    ['12 large eggs', { amount: 12, unit: 'count' }],
+    ['5 fingers', { amount: 5, unit: 'count' }],
+    ['12 x 55g', { amount: 660, unit: 'g', items: 12, itemAmount: 55 }],
+    ['4x415 g', { amount: 1660, unit: 'g', items: 4, itemAmount: 415 }],
   ])('parses %s', (text, expected) => {
     expect(parsePackQuantity(text)).toEqual(expected);
   });

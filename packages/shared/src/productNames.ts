@@ -52,7 +52,7 @@ const DESCRIPTORS = new Set(
     'peach cherry berry berries mint caramel honey nut nutty hazelnut almond peanut butter coconut coffee tomato garlic herb herbs ' +
     'pepper black red green mushroom curry thai mexican texas cheddar unsweetened sweetened crunchy smooth thick thin sliced ' +
     'wholemeal wholegrain mixed fruit fruity tropical summer golden roast roasted flame grilled lightly no added the and with of ' +
-    'flavour flavor flavoured taste style recipe multipack pack packs share sharing bag size grab'
+    'flavour flavor flavoured taste style recipe multipack pack packs share sharing bag size grab spreadable unsmoked'
   ).split(' '),
 );
 
@@ -69,7 +69,8 @@ function onlyDescribes(name: string): boolean {
  * added to every staple, and long brands (a company's full name) are never added.
  */
 export function scannedProductName(name: string, brand: string | null | undefined, opts: { generic: boolean }): string {
-  const tidy = tidyCapitals(name);
+  // A stock code typed in front of the name ("098381 Pringles Paprika") isn't part of it.
+  const tidy = tidyCapitals(name.replace(/^\s*\d{5,}\s+(?=\p{L})/u, ''));
   const b = brand ? tidyCapitals(brand) : '';
   if (!b || opts.generic) return tidy;
   if (b.length > MAX_BRAND_CHARS || b.split(' ').length > MAX_BRAND_WORDS) return tidy;

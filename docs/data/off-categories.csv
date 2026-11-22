@@ -1,0 +1,165 @@
+off_category,food_group
+beverages,Drinks
+sodas,Drinks
+colas,Drinks
+diet-sodas,Drinks
+carbonated-drinks,Drinks
+waters,Drinks
+mineral-waters,Drinks
+flavoured-waters,Drinks
+fruit-juices,Drinks
+juices-and-nectars,Drinks
+orange-juices,Drinks
+apple-juices,Drinks
+smoothies,Drinks
+cordials,Drinks
+syrups,Drinks
+teas,Drinks
+tea-bags,Drinks
+coffees,Drinks
+instant-coffees,Drinks
+energy-drinks,Drinks
+sports-drinks,Drinks
+plant-based-milks,Drinks
+alcoholic-beverages,Drinks
+beers,Drinks
+wines,Drinks
+ciders,Drinks
+spirits,Drinks
+dairies,Dairy
+milks,Dairy
+cheeses,Dairy
+yogurts,Dairy
+fermented-milk-products,Dairy
+creams,Dairy
+butters,Dairy
+dairy-spreads,Dairy
+eggs,Dairy
+meats,Meat
+meats-and-their-products,Meat
+poultries,Meat
+chickens,Meat
+beef,Meat
+pork,Meat
+lamb,Meat
+bacon,Meat
+sausages,Meat
+hams,Meat
+prepared-meats,Meat
+cured-meats,Meat
+fishes,Fish & Seafood
+fishes-and-their-products,Fish & Seafood
+seafood,Fish & Seafood
+tunas,Fish & Seafood
+salmons,Fish & Seafood
+smoked-salmons,Fish & Seafood
+prawns,Fish & Seafood
+shrimps,Fish & Seafood
+fruits,Fruit
+fresh-fruits,Fruit
+bananas,Fruit
+apples,Fruit
+citrus,Fruit
+berries,Fruit
+grapes,Fruit
+vegetables,Vegetables
+fresh-vegetables,Vegetables
+potatoes,Vegetables
+salads,Vegetables
+tomatoes,Vegetables
+onions,Vegetables
+mushrooms,Vegetables
+breads,Bread & Bakery
+sliced-breads,Bread & Bakery
+white-breads,Bread & Bakery
+wholemeal-breads,Bread & Bakery
+wraps,Bread & Bakery
+bagels,Bread & Bakery
+viennoiseries,Bread & Bakery
+pastries,Bread & Bakery
+cakes,Bread & Bakery
+cereals-and-their-products,Grains & Cereals
+breakfast-cereals,Grains & Cereals
+pastas,Grains & Cereals
+dry-pastas,Grains & Cereals
+rices,Grains & Cereals
+flours,Grains & Cereals
+noodles,Grains & Cereals
+instant-noodles,Grains & Cereals
+oat-flakes,Grains & Cereals
+porridge,Grains & Cereals
+canned-foods,Tinned & Canned Food
+canned-vegetables,Tinned & Canned Food
+canned-tomatoes,Tinned & Canned Food
+baked-beans,Tinned & Canned Food
+baked-beans-in-tomato-sauce,Tinned & Canned Food
+canned-legumes,Tinned & Canned Food
+canned-plant-based-foods,Tinned & Canned Food
+canned-tomato-products,Tinned & Canned Food
+canned-fishes,Tinned & Canned Food
+canned-soups,Tinned & Canned Food
+canned-fruits,Tinned & Canned Food
+frozen-foods,Frozen Food
+frozen-vegetables,Frozen Food
+frozen-fruits,Frozen Food
+frozen-desserts,Frozen Food
+ice-creams,Frozen Food
+frozen-pizzas,Frozen Food
+frozen-fried-potatoes,Frozen Food
+fish-fingers,Frozen Food
+dried-products-to-be-rehydrated,Dried Food
+dried-fruits,Dried Food
+pulses,Dried Food
+lentils,Dried Food
+dried-legumes,Dried Food
+meals,Chilled & Prepared Food
+prepared-meals,Chilled & Prepared Food
+ready-meals,Chilled & Prepared Food
+sandwiches,Chilled & Prepared Food
+pizzas,Chilled & Prepared Food
+quiches,Chilled & Prepared Food
+soups,Chilled & Prepared Food
+dips,Chilled & Prepared Food
+hummus,Chilled & Prepared Food
+snacks,Snacks
+salty-snacks,Snacks
+appetizers,Snacks
+crisps,Snacks
+potato-crisps,Snacks
+popcorn,Snacks
+nuts,Snacks
+crackers,Snacks
+cereal-bars,Snacks
+sweet-snacks,Sweets & Confectionery
+confectioneries,Sweets & Confectionery
+chocolates,Sweets & Confectionery
+chocolate-bars,Sweets & Confectionery
+candies,Sweets & Confectionery
+biscuits,Sweets & Confectionery
+cookies,Sweets & Confectionery
+biscuits-and-cakes,Sweets & Confectionery
+desserts,Sweets & Confectionery
+sauces,Sauces & Condiments
+condiments,Sauces & Condiments
+ketchup,Sauces & Condiments
+mayonnaises,Sauces & Condiments
+mustards,Sauces & Condiments
+salad-dressings,Sauces & Condiments
+pestos,Sauces & Condiments
+gravies,Sauces & Condiments
+spreads,Sauces & Condiments
+sweet-spreads,Sauces & Condiments
+jams,Sauces & Condiments
+honeys,Sauces & Condiments
+pickles,Sauces & Condiments
+spices,Herbs & Spices
+herbs,Herbs & Spices
+seasonings,Herbs & Spices
+salts,Herbs & Spices
+stock-cubes,Herbs & Spices
+broths,Herbs & Spices
+fats,Oils & Fats
+vegetable-fats,Oils & Fats
+vegetable-oils,Oils & Fats
+olive-oils,Oils & Fats
+margarines,Oils & Fats

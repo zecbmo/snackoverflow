@@ -25,6 +25,8 @@ export interface SeedData {
   packSizes: Record<string, { sizes: string; unit: string }>;
   /** Typical nutrition per 100g by ingredient key (docs/data/nutrition.csv). */
   nutrition: Record<string, Nutrition>;
+  /** Open Food Facts category (its English tag, "baked-beans") to one of our food groups (docs/data/off-categories.csv). */
+  offCategoryGroups: Map<string, string>;
 }
 
 export function loadSeedData(dir: string): SeedData {
@@ -38,8 +40,14 @@ export function loadSeedData(dir: string): SeedData {
   for (const row of parseCsv(read('nutrition.csv'))) {
     if (row.ingredient) nutrition[row.ingredient] = { kcal: num(row.kcal), protein: num(row.protein), carbs: num(row.carbs), fat: num(row.fat) };
   }
+  const offCategoryGroups = new Map(
+    parseCsv(read('off-categories.csv'))
+      .filter((r) => r.off_category && r.food_group)
+      .map((r) => [r.off_category!.trim(), r.food_group!.trim()]),
+  );
   return {
     nutrition,
+    offCategoryGroups,
     units: parseUnitTable(read('unit-conversions.csv')),
     categories: parseShelfLifeCsv(read('shelf-life-defaults.csv')),
     ingredients: parseCsv(read('ingredients.csv')),

@@ -1,7 +1,7 @@
 /** The local copy of Open Food Facts: filtering the export, searching it, and barcodes from it. */
 import { gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { BarcodeFoodDto, FoodResultDto, OffDumpStatusDto } from '@snackoverflow/shared';
+import type { BarcodeFoodDto, FoodResultDto, OffDumpStatusDto, ScanAddResult } from '@snackoverflow/shared';
 import { columnsOf, importDue, importOffDump, offImportSettled, parseDumpLine } from '../src/services/offDump';
 import { type Client, FakeOff, makeTestApp, setupAdmin, type TestApp } from './helpers';
 
@@ -83,7 +83,7 @@ describe('reading the export', () => {
 });
 
 describe('the local copy', () => {
-  it('imports products sold in the UK, then search and barcodes use it with no network', async () => {
+  it('imports products sold in the UK, then search and barcodes use it', async () => {
     const { api, off, urls } = await app();
     expect(await importOffDump(t!.ctx)).toEqual({ lines: 7, products: 3, removed: 0 });
     expect(urls).toEqual(['https://dump.example/en.openfoodfacts.org.products.csv.gz']);
@@ -97,10 +97,11 @@ describe('the local copy', () => {
     ]);
     expect((await api.get<FoodResultDto[]>('/api/foods/search?q=creme brulee')).map((r) => r.title)).toContain('Crème brûlée');
 
-    // Picking one (or scanning it) uses the copy: Open Food Facts isn't asked.
+    // Picking one (or scanning it) asks Open Food Facts too, for what the copy may lack; when it
+    // doesn't answer, the copy is enough.
     const picked = await api.get<BarcodeFoodDto>('/api/foods/barcode/5000159407236');
     expect(picked).toMatchObject({ named: true, food: { source: 'product', title: 'Snickers', kcalPerServing: 234 } });
-    expect(off.calls).toEqual([]);
+    expect(off.calls).toEqual(['5000159407236']);
     // Only looked at so far: it's still an Open Food Facts result, in the same place.
     expect((await api.get<FoodResultDto[]>('/api/foods/search?q=snick')).map((r) => [r.source, r.title])).toEqual([
       ['off', 'Snickers'],
@@ -112,6 +113,32 @@ describe('the local copy', () => {
       ['product', 'Snickers'],
       ['off', 'Snickers Duo'],
     ]);
+  });
+
+  it("fills a scanned product from Open Food Facts' live answer, with the copy for the gaps", async () => {
+    const { api, off } = await app();
+    await importOffDump(t!.ctx);
+    // The copy has the Snickers with no serving size; the API has one, and its English name.
+    off.products['5000159407236'] = { name: 'Snickers Bar', quantity: null, servingGrams: 24, categories: ['en:snacks', 'en:sweet-snacks', 'en:chocolates', 'en:chocolate-bars'] };
+    const r = await api.post<ScanAddResult>('/api/scan/add', { barcode: '5000159407236' });
+    expect(r.product).toMatchObject({ name: 'Snickers Bar', brand: 'Mars', packGrams: 48, servingGrams: 24, foodGroup: 'Sweets & Confectionery' });
+    expect(r.product.nutritionPer100g?.kcal).toBe(488);
+  });
+
+  it("asks the API again on the next scan when only the copy answered", async () => {
+    const { api, off } = await app();
+    await importOffDump(t!.ctx);
+    // The API doesn't answer: the product is made from the copy (no serving size there).
+    const first = await api.post<ScanAddResult>('/api/scan/add', { barcode: '5000159407236' });
+    expect(first.product).toMatchObject({ name: 'Snickers', servingGrams: null });
+    // Next time it does.
+    off.products['5000159407236'] = { name: 'Snickers', servingGrams: 24, categories: ['en:snacks', 'en:chocolates'] };
+    const second = await api.post<ScanAddResult>('/api/scan/add', { barcode: '5000159407236' });
+    expect(second.product).toMatchObject({ servingGrams: 24, foodGroup: 'Sweets & Confectionery' });
+    // Answered now: not asked again on every scan.
+    off.calls = [];
+    await api.post<ScanAddResult>('/api/scan/add', { barcode: '5000159407236' });
+    expect(off.calls).toEqual([]);
   });
 
   it('drops products the export no longer lists, unless the new export looks cut short', async () => {

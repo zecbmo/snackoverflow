@@ -9,7 +9,7 @@ import { darkSystemBars } from '../lib/theme';
 import { useQueryClient } from '@tanstack/react-query';
 import { type PointerEvent as ReactPointerEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
-import { formatFullDate, formatPackSize, MEAL_SLOTS, type MealSlot, type OffMatchDto, type OffMatchSearchDto, type ProductDto, type ProductPhotoReadDto, type ScanAddResult, type StockItemDto } from '@snackoverflow/shared';
+import { formatFullDate, formatPackSize, isFoodGroup, MEAL_SLOTS, type MealSlot, type OffMatchDto, type OffMatchSearchDto, type ProductDto, type ProductPhotoReadDto, type ScanAddResult, type StockItemDto } from '@snackoverflow/shared';
 import { Icon, locationIcon } from '../components/Icon';
 import { useMe } from '../components/Layout';
 import { useLogFood } from '../components/LogFood';
@@ -290,7 +290,16 @@ export function ScanPage() {
           open={sheet === 'name'}
           product={current.add.product}
           onClose={() => setSheet(null)}
-          onSaved={(p) => current.add && update(current.key, { add: { ...current.add, product: p, known: true } })}
+          onSaved={(p) => {
+            const add = current.add;
+            if (!add) return;
+            update(current.key, { add: { ...add, product: p, known: true } });
+            // Named now, so the pack has a best-before estimated: show it on the card.
+            void api
+              .get<{ item: StockItemDto }>(`/api/stock/${add.change.item.id}`)
+              .then(({ item }) => update(current.key, { add: { ...add, product: p, known: true, change: { ...add.change, item }, estimated: item.bestBefore !== null } }))
+              .catch(() => undefined);
+          }}
         />
       )}
       {current?.add && (
@@ -511,7 +520,7 @@ function KeyboardSheet({ open, onClose, onSubmit }: { open: boolean; onClose: ()
         }}
       >
         <Field label="Barcode" hint="The numbers under the stripes.">
-          {(id) => <TextInput id={id} inputMode="numeric" autoComplete="off" autoFocus value={code} onChange={(e) => setCode(e.target.value)} />}
+          {(id) => <TextInput id={id} inputMode="numeric" autoComplete="off" autoFocus data-autofocus value={code} onChange={(e) => setCode(e.target.value)} />}
         </Field>
         <Button type="submit" variant="primary" size="lg" disabled={!code.trim()}>
           Scan it
@@ -589,7 +598,7 @@ function NameSheet({ open, product, onClose, onSaved }: { open: boolean; product
     setOffFound(null);
   };
   // Suggest the ingredient from the name as it's typed.
-  const suggestion = name.length >= 3 ? ingredients.find((i) => name.toLowerCase().includes(i.name.toLowerCase().replace(/s$/, ''))) : undefined;
+  const suggestion = !match && name.length >= 3 ? ingredients.find((i) => name.toLowerCase().includes(i.name.toLowerCase().replace(/s$/, ''))) : undefined;
   const save = async () => {
     setSaving(true);
     try {
@@ -597,6 +606,8 @@ function NameSheet({ open, product, onClose, onSaved }: { open: boolean; product
         name,
         ...(share || fromPhoto || match ? { brand: brand.trim() || null } : {}),
         ...(match?.servingGrams ? { servingGrams: match.servingGrams } : {}),
+        ...(match?.portionGrams ? { portionGrams: match.portionGrams } : {}),
+        ...(match?.foodGroup && isFoodGroup(match.foodGroup) && !(ingredientId || suggestion?.id) ? { foodGroup: match.foodGroup } : {}),
         ...(match?.imageUrl ? { imageUrl: match.imageUrl } : {}),
         ...(nutrition ? { nutritionPer100g: nutrition } : {}),
         packAmount: amount ? Number(amount) : null,

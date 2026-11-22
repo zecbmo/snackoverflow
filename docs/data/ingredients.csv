@@ -52,7 +52,7 @@ salt,Salt,Cupboard,dry_goods,salt,,,,yes,sea salt,Herbs & Spices
 olive_oil,Olive oil,Cupboard,,oil,,,olive_oil,yes,extra virgin olive oil,Oils & Fats
 vegetable_oil,Vegetable oil,Cupboard,,oil,,,,yes,sunflower oil;rapeseed oil,Oils & Fats
 stock_cubes,Stock cubes,Cupboard,dry_goods,,stock_cube,cube,stock_cubes,yes,stock cube;stock pot;bouillon,Sauces & Condiments
-chopped_tomatoes,Chopped tomatoes,Tins and jars,tinned_food,,tin_400,tin,chopped_tomatoes,no,tinned tomatoes;plum tomatoes,Tinned & Canned Food
+chopped_tomatoes,Chopped tomatoes,Tins and jars,tinned_food,,tin_400,tin,chopped_tomatoes,no,tinned tomatoes;plum tomatoes;canned tomatoes,Tinned & Canned Food
 baked_beans,Baked beans,Tins and jars,tinned_food,,,,baked_beans,no,beans,Tinned & Canned Food
 tinned_tuna,Tinned tuna,Tins and jars,tinned_food,,,,,no,tuna,Fish & Seafood
 chickpeas,Chickpeas,Tins and jars,tinned_food,,,,,no,kidney beans;butter beans,Tinned & Canned Food

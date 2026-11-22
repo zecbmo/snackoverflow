@@ -43,6 +43,31 @@ describe('Open Food Facts', () => {
     expect(await off.lookup('123')).toBeNull();
   });
 
+  it('tries once more when Open Food Facts is too busy, but not when it has never heard of it', async () => {
+    let calls = 0;
+    const busyOnce = createOff({
+      baseUrl: 'https://off.example',
+      userAgent: 'test',
+      retryDelayMs: 1,
+      fetch: async () => (++calls === 1 ? new Response('Too many requests', { status: 429 }) : new Response(JSON.stringify({ status: 1, product: { product_name: 'X', serving_quantity: 30 } }))),
+    });
+    expect(await busyOnce.lookup('123')).toMatchObject({ name: 'X', servingGrams: 30 });
+    expect(calls).toBe(2);
+
+    calls = 0;
+    const missing = createOff({
+      baseUrl: 'https://off.example',
+      userAgent: 'test',
+      retryDelayMs: 1,
+      fetch: async () => {
+        calls++;
+        return new Response(JSON.stringify({ status: 0 }), { status: 404 });
+      },
+    });
+    expect(await missing.lookup('123')).toBeNull();
+    expect(calls).toBe(1);
+  });
+
   it('sends a User-Agent', async () => {
     let ua: string | null = null;
     const off = createOff({
@@ -112,13 +137,15 @@ describe('sister databases', () => {
       baseUrl: 'https://food.example',
       sisterUrls: ['https://products.example'],
       userAgent: 'test',
+      retryDelayMs: 1,
       fetch: async (url) => {
         asked.push(new URL(String(url)).host);
         return new Response('busy', { status: 503 });
       },
     });
     expect(await off.lookup('1')).toBeNull();
-    expect(asked).toEqual(['food.example']);
+    // Asked twice (it was busy), the sisters never.
+    expect(asked).toEqual(['food.example', 'food.example']);
   });
 });
 

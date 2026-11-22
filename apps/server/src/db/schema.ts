@@ -224,6 +224,8 @@ export const products = pgTable(
     foodGroup: text('food_group'),
     /** When someone here added it to Open Food Facts. */
     offSharedAt: timestamp('off_shared_at', { withTimezone: true }),
+    /** When Open Food Facts was last asked about this product (to fill in what it was missing). */
+    offCheckedAt: timestamp('off_checked_at', { withTimezone: true }),
     createdAt: createdAt(),
   },
   (t) => [index('products_household_idx').on(t.householdId), index('products_ingredient_idx').on(t.ingredientId)],

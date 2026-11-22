@@ -17,6 +17,8 @@ export interface OffProduct {
   nutritionPer100g: Nutrition | null;
   /** One serving as the label gives it, in grams (or ml), when Open Food Facts has it. */
   servingGrams?: number | null;
+  /** The pack size as a number ("product_quantity"), for when the label's wording can't be read ("6 rashers"). */
+  productQuantity?: { amount: number; unit: string } | null;
 }
 
 /** A product this household named, to add to Open Food Facts. */
@@ -102,10 +104,10 @@ export function parseOffResponse(barcode: string, body: unknown): OffProduct | n
     salt: num(n.salt_100g),
   };
   const hasNutrition = Object.values(nutrition).some((v) => v !== null);
+  const pq = num(p.product_quantity);
+  const productQuantity = pq !== null && pq > 0 ? { amount: pq, unit: (str('product_quantity_unit') ?? 'g').toLowerCase() } : null;
   let quantity = str('quantity');
-  if (!quantity && num(p.product_quantity) !== null) {
-    quantity = `${num(p.product_quantity)} ${str('product_quantity_unit') ?? 'g'}`;
-  }
+  if (!quantity && productQuantity) quantity = `${productQuantity.amount} ${productQuantity.unit}`;
   const brand = str('brands')?.split(',')[0]?.trim() ?? null;
   return {
     barcode,
@@ -113,6 +115,7 @@ export function parseOffResponse(barcode: string, body: unknown): OffProduct | n
     brand,
     quantity,
     servingGrams: parseServingGrams(str('serving_size'), num(p.serving_quantity)),
+    productQuantity,
     imageUrl: str('image_front_small_url') ?? str('image_front_url'),
     categories: Array.isArray(p.categories_tags) ? (p.categories_tags as unknown[]).filter((t): t is string => typeof t === 'string') : [],
     nutritionPer100g: hasNutrition ? nutrition : null,
@@ -179,7 +182,8 @@ export function contributionFields(c: OffContribution, opts: { userId: string; p
   return f;
 }
 
-type Fetched = { kind: 'found'; product: OffProduct } | { kind: 'missing' } | { kind: 'failed' };
+/** `busy`: it answered but couldn't serve us just now (too many requests, or a server error): worth one more try. */
+type Fetched = { kind: 'found'; product: OffProduct } | { kind: 'missing' } | { kind: 'failed'; busy?: boolean };
 
 /** Parse a search.pl response: each product as if looked up on its own; ones with no name or barcode are left out. */
 export function parseOffSearch(body: unknown): OffProduct[] {
@@ -246,10 +250,13 @@ export function createOff(opts: {
   country?: string | undefined;
   fetch?: FetchFn;
   timeoutMs?: number;
+  /** How long to wait before asking again when Open Food Facts is too busy. */
+  retryDelayMs?: number;
   throttle?: SearchThrottle;
 }): OpenFoodFacts {
   const f = opts.fetch ?? fetch;
   const timeout = opts.timeoutMs ?? 5000;
+  const retryDelayMs = opts.retryDelayMs ?? 1000;
   const main = splitBaseUrl(opts.baseUrl);
   const sisters = (opts.sisterUrls ?? []).filter((u) => u.trim() !== '').map(splitBaseUrl);
   const throttle = opts.throttle ?? new SearchThrottle();
@@ -263,7 +270,7 @@ export function createOff(opts: {
       });
       // An unknown barcode is a 404 (or a 200 with status 0).
       if (res.status === 404) return { kind: 'missing' };
-      if (!res.ok) return { kind: 'failed' };
+      if (!res.ok) return { kind: 'failed', busy: res.status === 429 || res.status >= 500 };
       const product = parseOffResponse(barcode, await res.json());
       return product ? { kind: 'found', product } : { kind: 'missing' };
     } catch {
@@ -273,7 +280,12 @@ export function createOff(opts: {
 
   return {
     async lookup(barcode) {
-      const food = await fetchFrom(main, barcode);
+      let food = await fetchFrom(main, barcode);
+      // Too busy for us just now (scanning a whole shop quickly can do it): one more try shortly after.
+      if (food.kind === 'failed' && food.busy) {
+        await new Promise((r) => setTimeout(r, retryDelayMs));
+        food = await fetchFrom(main, barcode);
+      }
       if (food.kind === 'found') return food.product;
       // Only ask the others when Open Food Facts answered "not found": if it can't be reached, they likely can't either.
       if (food.kind === 'failed' || sisters.length === 0) return null;

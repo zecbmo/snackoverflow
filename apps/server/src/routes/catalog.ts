@@ -6,6 +6,7 @@ import { requireAuth } from '../auth/session';
 import { barcodes, ingredients, locations, products, shelfLifeCategories, stockEvents, stockItems } from '../db/schema';
 import { badRequest, conflict, notFound, parse } from '../http';
 import { shareProductWithOff } from '../services/offShare';
+import { estimateUndatedPacks } from '../services/stock';
 import { recomputeLineGrams } from '../services/recipes';
 import { latestPrices, pricingOn } from '../services/pricing';
 import {
@@ -283,6 +284,10 @@ export async function catalogRoutes(app: FastifyInstance) {
           .set({ initialGrams: patch.packGrams, remainingGrams: Math.round(patch.packGrams * s.fractionLeft * 1000) / 1000 })
           .where(eq(stockItems.id, s.id));
       }
+    }
+    // Named, or given an ingredient or shelf life: packs scanned before then get their best-before now.
+    if (p && (patch.name !== undefined || patch.ingredientId !== undefined || patch.shelfLifeCategoryId !== undefined)) {
+      await estimateUndatedPacks(ctx.db, auth, p, catalog);
     }
     await saveBarcodes(auth.household.id, current.id, codes);
     const allCodes = await barcodesFor(ctx.db, [current.id]);

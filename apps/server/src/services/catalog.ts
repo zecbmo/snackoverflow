@@ -204,6 +204,55 @@ export function suggestIngredient(
   return best?.ing ?? null;
 }
 
+/** Open Food Facts' English category tags, most specific first, as words ("en:baked-beans" → "baked-beans"). */
+function englishTags(offCategories: string[]): string[] {
+  return offCategories
+    .filter((t) => t.startsWith('en:'))
+    .map((t) => t.slice(3).trim().toLowerCase())
+    .filter(Boolean)
+    .reverse();
+}
+
+/** Every food group Open Food Facts' categories put a product in, most specific first. */
+export function offFoodGroups(offCategories: string[], groups: Map<string, string>): string[] {
+  const out: string[] = [];
+  for (const tag of englishTags(offCategories)) {
+    const g = groups.get(tag);
+    if (g && !out.includes(g)) out.push(g);
+  }
+  return out;
+}
+
+/**
+ * The ingredient for a product from Open Food Facts. A category that names one of the
+ * household's foods wins ("en:baked-beans" is Baked beans, "en:crisps" is Crisps), most specific
+ * first. Otherwise the name is matched as for any product, but never to a food from another food
+ * group than Open Food Facts gives it: orange juice (Drinks) isn't Lemons, "Beanz in a rich tomato
+ * sauce" (tinned) isn't Tomatoes, Hula Hoops (Snacks) aren't Potatoes.
+ */
+export function suggestOffIngredient(
+  productName: string,
+  offCategories: string[],
+  all: IngredientRow[],
+  aliases: Map<string, string[]>,
+  groups: Map<string, string>,
+): IngredientRow | null {
+  const singular = (s: string) => s.replace(/(\w{3,})s /g, '$1 ').replace(/(\w{2,})ies /g, '$1y ');
+  for (const tag of englishTags(offCategories)) {
+    const t = normalise(tag.replace(/-/g, ' '));
+    for (const ing of all) {
+      const terms = [ing.name, ...(ing.key ? (aliases.get(ing.key) ?? []) : [])].map(normalise);
+      // The same words, or a food of two words or more that the category starts with ("baked beans in tomato sauce").
+      if (terms.some((term) => term === t || singular(term) === singular(t) || (term.trim().includes(' ') && t.startsWith(term)))) return ing;
+    }
+  }
+  const byName = suggestIngredient(productName, all, aliases);
+  if (!byName) return null;
+  const offGroups = offFoodGroups(offCategories, groups);
+  if (offGroups.length && byName.foodGroup && !offGroups.includes(byName.foodGroup)) return null;
+  return byName;
+}
+
 /** Suggest a shelf-life category from Open Food Facts category tags or the name, using each category's examples. */
 export function suggestCategory(productName: string, offCategories: string[], cats: CategoryRow[]): CategoryRow | null {
   const haystack = normalise([productName, ...offCategories.map((t) => t.replace(/^[a-z]{2}:/, ''))].join(' '));

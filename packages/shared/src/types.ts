@@ -696,6 +696,10 @@ export interface OffMatchDto {
   nutritionPer100g: Nutrition | null;
   kcalPer100g: number | null;
   servingGrams: number | null;
+  /** One item of a multipack, in grams. */
+  portionGrams: number | null;
+  /** Category from Open Food Facts' categories, when it has no ingredient. */
+  foodGroup: string | null;
   imageUrl: string | null;
 }
 

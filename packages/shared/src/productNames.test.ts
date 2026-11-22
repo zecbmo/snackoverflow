@@ -23,6 +23,12 @@ describe('scannedProductName', () => {
     expect(scannedProductName('Original', 'Pringles', branded)).toBe('Pringles Original');
     expect(scannedProductName('SALT & VINEGAR', 'WALKERS', branded)).toBe('Walkers Salt & Vinegar');
     expect(scannedProductName('Chicken & Mushroom', 'Pot Noodle', branded)).toBe('Pot Noodle Chicken & Mushroom');
+    expect(scannedProductName('Spreadable', 'Lurpak', branded)).toBe('Lurpak Spreadable');
+  });
+
+  it('drops a stock code typed in front of the name', () => {
+    expect(scannedProductName('098381 Pringles Paprika', 'Pringles', branded)).toBe('Pringles Paprika');
+    expect(scannedProductName('7 Days Croissant', '7 Days', branded)).toBe('7 Days Croissant');
   });
 
   it('leaves a name that already has the brand in it', () => {

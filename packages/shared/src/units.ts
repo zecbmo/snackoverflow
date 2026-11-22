@@ -201,35 +201,59 @@ export function amountText(grams: number, food?: FoodUnit | null): string {
 export interface ParsedQuantity {
   amount: number;
   unit: string;
+  /** A multipack ("4 x 125g"): how many items, and the amount in one (in `unit`). */
+  items?: number;
+  itemAmount?: number;
 }
 
 function firstWordUnit(raw: string): string {
   const t = raw.trim();
   if (t.startsWith('fl oz') || t.startsWith('fl. oz')) return 'fl oz';
-  return t.split(/[\s.]+/)[0] ?? t;
+  return t.split(/[\s.,;()/]+/)[0] ?? t;
 }
+
+/** Units a pack can be sold in by weight or volume (as normalised). */
+const PACK_UNITS = new Set(['g', 'kg', 'oz', 'lb', 'ml', 'cl', 'l', 'fl_oz_uk', 'pint_uk']);
 
 /**
  * Parse a pack quantity as printed on a label or in Open Food Facts:
- * "500 g", "2.27 l", "1kg", "4 x 125g", "6x330ml", "4 pints", "12".
- * Multipacks are multiplied out. Returns null when there's nothing usable.
+ * "500 g", "2.27 l", "1kg", "4 x 125g", "6x330ml", "125g x 4", "4 pints", "12",
+ * "6 smoked rashers, 200g", "12 large eggs", "5 fingers".
+ * Multipacks are multiplied out. A weight or volume anywhere in the text wins over a count
+ * ("6 rashers, 200g" is 200g); with none, the first number is a count ("12 large eggs").
+ * Returns null when there's nothing usable.
  */
 export function parsePackQuantity(text: string | null | undefined): ParsedQuantity | null {
   if (!text) return null;
-  const s = text.toLowerCase().replace(/(\d),(\d)/g, '$1.$2').trim();
+  const s = text
+    .toLowerCase()
+    .replace(/(\d),(\d)/g, '$1.$2')
+    .replace(/℮/g, ' ')
+    .trim();
   const multi = s.match(/(\d+(?:\.\d+)?)\s*[x×*]\s*(\d+(?:\.\d+)?)\s*([a-z][a-z ._]*)?/);
   if (multi) {
     const n = Number(multi[1]);
     const each = Number(multi[2]);
-    const unit = multi[3] ? normaliseUnit(firstWordUnit(multi[3])) : 'count';
-    return { amount: n * each, unit };
+    const word = multi[3] ? normaliseUnit(firstWordUnit(multi[3])) : 'count';
+    const unit = PACK_UNITS.has(word) ? word : 'count';
+    if (n > 0 && each > 0) return unit === 'count' ? { amount: n * each, unit } : { amount: n * each, unit, items: n, itemAmount: each };
   }
-  const single = s.match(/(\d+(?:\.\d+)?)\s*([a-z][a-z ._]*)?/);
-  if (!single) return null;
-  const amount = Number(single[1]);
-  if (!Number.isFinite(amount) || amount <= 0) return null;
-  const unit = single[2] ? normaliseUnit(firstWordUnit(single[2])) : 'count';
-  return { amount, unit };
+  // "125g x 4": the amount first, then how many.
+  const after = s.match(/(\d+(?:\.\d+)?)\s*([a-z]+)\s*[x×*]\s*(\d+)\b/);
+  if (after && PACK_UNITS.has(normaliseUnit(after[2]!))) {
+    const each = Number(after[1]);
+    const n = Number(after[3]);
+    if (n > 0 && each > 0) return { amount: n * each, unit: normaliseUnit(after[2]!), items: n, itemAmount: each };
+  }
+  const pairs = [...s.matchAll(/(\d+(?:\.\d+)?)\s*([a-z][a-z ._]*)?/g)]
+    .map((m) => ({ amount: Number(m[1]), unit: m[2] ? normaliseUnit(firstWordUnit(m[2])) : 'count' }))
+    .filter((p) => Number.isFinite(p.amount) && p.amount > 0);
+  const measured = pairs.find((p) => PACK_UNITS.has(p.unit));
+  if (measured) return measured;
+  const first = pairs[0];
+  if (!first) return null;
+  // A count, whatever the word after it ("12 large eggs", "5 fingers", "4 pack").
+  return { amount: first.amount, unit: 'count' };
 }
 
 /** Pack sizes as written in docs/data/pack-sizes.csv: "1000;3 count" with a default unit. */

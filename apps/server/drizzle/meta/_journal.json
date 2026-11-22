@@ -148,6 +148,13 @@
       "when": 1794768554614,
       "tag": "0020_serving_sizes",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1795344919397,
+      "tag": "0021_off_checked",
+      "breakpoints": true
     }
   ]
 }

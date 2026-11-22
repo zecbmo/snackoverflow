@@ -1,12 +1,12 @@
 /** Turning a scanned barcode into a product: this household's products first, then Open Food Facts, else an unknown product to name later. */
 import { and, eq, isNull, notInArray } from 'drizzle-orm';
-import { expandReceiptText, type OffMatchSearchDto, parsePackQuantity, scannedProductName, tidyCapitals } from '@snackoverflow/shared';
+import { expandReceiptText, isFoodGroup, normaliseUnit, type OffMatchSearchDto, type ParsedQuantity, parsePackQuantity, scannedProductName, tidyCapitals, toGrams } from '@snackoverflow/shared';
 import type { AppContext, Auth } from '../context';
 import type { OffProduct } from './off';
 import { lookupLocalOff, searchLocalOff } from './offDump';
 import { barcodes, products } from '../db/schema';
 import { ingredientAliases } from '../db/seed';
-import { findProductByBarcode, loadCatalog, measuresFor, packFields, type ProductRow, suggestCategory, suggestIngredient } from './catalog';
+import { findProductByBarcode, loadCatalog, measuresFor, offFoodGroups, packFields, type ProductRow, suggestCategory, suggestOffIngredient } from './catalog';
 
 export interface ResolvedProduct {
   product: ProductRow;
@@ -18,9 +18,9 @@ export interface ResolvedProduct {
 export async function resolveBarcode(ctx: AppContext, auth: Auth, code: string): Promise<ResolvedProduct> {
   const existing = await findProductByBarcode(ctx.db, auth.household.id, code);
   if (existing && existing.name !== null) {
-    // Made from Open Food Facts when it had no pack size: it may have learned it since (and its serving size with it).
+    // Made from Open Food Facts when it had no pack size, serving size or category: it may have learned them since.
     // Only then, so a product that's complete is never looked up again.
-    if (existing.source === 'off' && existing.packGrams === null) {
+    if (incompleteFromOff(existing, ctx.now())) {
       const filled = await fillFromOff(ctx, auth, existing, code);
       if (filled) return { product: filled, known: true, created: false };
     }
@@ -69,28 +69,48 @@ export async function resolveBarcode(ctx: AppContext, auth: Auth, code: string):
 }
 
 /**
- * What Open Food Facts knows about a barcode: the local copy first (no network), then their API.
- * When the local copy has the product but not its pack size, the API is asked as well and fills
- * the gaps (the pack size, and the serving size with it): the copy can be a week behind, and
- * without a pack size the amount in stock can't be shown.
+ * What Open Food Facts knows about a barcode. Their API is asked whenever it's switched on: it's
+ * up to date and has what the local copy may not (the label's serving size, the English name, the
+ * pack size as a number). The local copy fills any gaps, and answers alone when the API can't be
+ * reached, so scanning keeps working with Open Food Facts down. A new product is only looked up
+ * once per household, so the wait is worth it for complete data.
  */
-async function offFor(ctx: AppContext, code: string): Promise<OffProduct | null> {
+async function offFor(ctx: AppContext, code: string): Promise<LookedUp | null> {
   const local = ctx.config.OFF_DUMP_ENABLED ? await lookupLocalOff(ctx.db, code) : null;
-  if (local && (local.quantity || !ctx.config.OFF_ENABLED)) return local;
   const live = ctx.config.OFF_ENABLED ? await ctx.off.lookup(code) : null;
-  if (!local) return live;
-  return live ? { ...local, quantity: live.quantity, servingGrams: local.servingGrams ?? live.servingGrams ?? null } : local;
+  if (!live) return local ? { ...local, live: false } : null;
+  return { ...(local ? mergeOff(live, local) : live), live: true };
+}
+
+/** What Open Food Facts knows, and whether their API answered (rather than only the local copy). */
+type LookedUp = OffProduct & { live: boolean };
+
+/** Open Food Facts' live answer, with any gaps filled from the local copy. */
+export function mergeOff(live: OffProduct, local: OffProduct): OffProduct {
+  return {
+    barcode: live.barcode,
+    name: live.name ?? local.name,
+    brand: live.brand ?? local.brand,
+    quantity: live.quantity ?? local.quantity,
+    productQuantity: live.productQuantity ?? local.productQuantity ?? null,
+    imageUrl: live.imageUrl ?? local.imageUrl,
+    categories: live.categories.length ? live.categories : local.categories,
+    nutritionPer100g: live.nutritionPer100g ?? local.nutritionPer100g,
+    servingGrams: live.servingGrams ?? local.servingGrams ?? null,
+  };
 }
 
 /**
- * Fill in a product's pack size and serving size from Open Food Facts when it has learned them
- * since. Only what's missing: anything the household has set is left alone. Null when there's nothing new.
+ * Fill in what a product made from Open Food Facts is missing (pack size, serving size, the weight
+ * of one item of a multipack, its category) when Open Food Facts has it now. Only what's missing:
+ * anything the household has set is left alone. Null when there's nothing new.
  */
 async function fillFromOff(ctx: AppContext, auth: Auth, existing: ProductRow, code: string): Promise<ProductRow | null> {
   const off = await offFor(ctx, code).catch(() => null);
   if (!off?.name) return null;
   const values = offValues(ctx, auth, off, await loadCatalog(ctx.db, auth.household.id));
-  const patch: Partial<typeof products.$inferInsert> = {};
+  // Open Food Facts answered: what it still hasn't got isn't asked for again for a while.
+  const patch: Partial<typeof products.$inferInsert> = off.live ? { offCheckedAt: ctx.now() } : {};
   if (existing.packGrams === null && values.packGrams) {
     patch.packGrams = values.packGrams;
     patch.packAmount = values.packAmount;
@@ -99,20 +119,53 @@ async function fillFromOff(ctx: AppContext, auth: Auth, existing: ProductRow, co
   }
   const pack = patch.packGrams ?? existing.packGrams;
   if (existing.servingGrams === null && off.servingGrams && (!pack || off.servingGrams < pack * 0.95)) patch.servingGrams = off.servingGrams;
+  if (existing.portionGrams === null && values.portionGrams) patch.portionGrams = values.portionGrams;
+  const group = offFoodGroups(off.categories, ctx.seed.offCategoryGroups)[0];
+  if (existing.foodGroup === null && existing.ingredientId === null && isFoodGroup(group)) patch.foodGroup = group;
+  const learned = Object.keys(patch).some((k) => k !== 'offCheckedAt');
   if (!Object.keys(patch).length) return null;
   const [updated] = await ctx.db.update(products).set(patch).where(eq(products.id, existing.id)).returning();
+  if (!learned) return null;
   ctx.live.publish(auth.household.id, 'products');
   return updated ?? null;
 }
 
+/** How long before asking Open Food Facts again about a serving size or category it didn't have. */
+const RECHECK_DAYS = 30;
+
+/**
+ * Whether a product made from Open Food Facts is missing something it may have learned since. With
+ * no pack size its amount can't be shown, so that's asked about on every scan; a missing serving
+ * size or category (many foods have none) at most once a month.
+ */
+function incompleteFromOff(p: ProductRow, now: Date): boolean {
+  if (p.source !== 'off') return false;
+  if (p.packGrams === null) return true;
+  const missing = p.servingGrams === null || (p.foodGroup === null && p.ingredientId === null);
+  return missing && (!p.offCheckedAt || now.getTime() - p.offCheckedAt.getTime() > RECHECK_DAYS * 86_400_000);
+}
+
+/** The pack size from Open Food Facts: the label's wording, unless that's only a count and there's a number. */
+function offPack(off: OffProduct): ParsedQuantity | null {
+  const text = parsePackQuantity(off.quantity);
+  const number = off.productQuantity ? { amount: off.productQuantity.amount, unit: normaliseUnit(off.productQuantity.unit) } : null;
+  if (text && (text.unit !== 'count' || !number)) return text;
+  return number ?? text;
+}
+
 /** A product's fields from Open Food Facts, linked to the household's ingredient or shelf-life category when one fits. */
-function offValues(ctx: AppContext, auth: Auth, off: OffProduct, catalog: Awaited<ReturnType<typeof loadCatalog>>): typeof products.$inferInsert {
-  const ingredient = suggestIngredient(off.name!, [...catalog.ingredients.values()], ingredientAliases(ctx.seed));
+function offValues(ctx: AppContext, auth: Auth, off: OffProduct & { live?: boolean }, catalog: Awaited<ReturnType<typeof loadCatalog>>): typeof products.$inferInsert {
+  const ingredient = suggestOffIngredient(off.name!, off.categories, [...catalog.ingredients.values()], ingredientAliases(ctx.seed), ctx.seed.offCategoryGroups);
   // Capitals tidied, and the brand in front of a branded thing whose name alone doesn't say what it is (Pringles "Original").
   const name = scannedProductName(off.name!, off.brand, { generic: Boolean(ingredient) });
   const category = ingredient ? null : suggestCategory(off.name!, off.categories, [...catalog.categories.values()]);
-  const qty = parsePackQuantity(off.quantity);
-  const pack = packFields(qty?.amount, qty?.unit, ctx.seed.units, measuresFor(ingredient?.id ?? null, catalog));
+  // With no ingredient, the category (food group) comes from Open Food Facts' own categories.
+  const foodGroup = ingredient ? null : (offFoodGroups(off.categories, ctx.seed.offCategoryGroups)[0] ?? null);
+  const qty = offPack(off);
+  const measures = measuresFor(ingredient?.id ?? null, catalog);
+  const pack = packFields(qty?.amount, qty?.unit, ctx.seed.units, measures);
+  // One item of a multipack ("21 x 20.7g bars"), so one can be planned or eaten at a time.
+  const item = qty?.items && qty.items > 1 && qty.itemAmount ? toGrams(qty.itemAmount, qty.unit, ctx.seed.units, measures) : null;
   // The label's serving ("30g"), unless it's the whole pack or more: then the pack is the serving already.
   const serving = off.servingGrams && (!pack.packGrams || off.servingGrams < pack.packGrams * 0.95) ? off.servingGrams : null;
   return {
@@ -122,9 +175,13 @@ function offValues(ctx: AppContext, auth: Auth, off: OffProduct, catalog: Awaite
     imageUrl: off.imageUrl,
     ingredientId: ingredient?.id ?? null,
     shelfLifeCategoryId: category?.id ?? null,
+    foodGroup: isFoodGroup(foodGroup) ? foodGroup : null,
     nutritionPer100g: off.nutritionPer100g,
     source: 'off',
     servingGrams: serving,
+    portionGrams: item ? Math.round(item * 10) / 10 : null,
+    // Made from the local copy alone (the API didn't answer): ask the API on the next scan.
+    offCheckedAt: off.live ? ctx.now() : null,
     ...pack,
   };
 }
@@ -161,6 +218,8 @@ export async function offMatches(ctx: AppContext, auth: Auth, q: string): Promis
           nutritionPer100g: p.nutritionPer100g,
           kcalPer100g: p.nutritionPer100g?.kcal != null ? Math.round(p.nutritionPer100g.kcal) : null,
           servingGrams: v.servingGrams ?? null,
+          portionGrams: v.portionGrams ?? null,
+          foodGroup: v.foodGroup ?? null,
           imageUrl: p.imageUrl,
         };
       }),
