@@ -43,11 +43,13 @@ const envSchema = z.object({
   OFF_CONTRIBUTE_USER_ID: optional,
   OFF_CONTRIBUTE_PASSWORD: optional,
   /**
-   * Keep a local copy of Open Food Facts' products sold in OFF_COUNTRY, refreshed every
-   * OFF_DUMP_REFRESH_DAYS from their data export, for instant search as you type. Off by default:
-   * the export is a 1.5GB download, and the copy takes a few hundred MB in the database.
+   * The app's own copy of Open Food Facts' products sold in OFF_COUNTRY, refreshed every
+   * OFF_DUMP_REFRESH_DAYS from their data export: search as you type, and barcodes and name
+   * searches that work offline and without their rate limits. Part of the app (on unless turned
+   * off, which only makes sense for a tiny development box): the export is a 1.5GB download, and
+   * the copy takes a few hundred MB in the database.
    */
-  OFF_DUMP_ENABLED: bool(false),
+  OFF_DUMP_ENABLED: bool(true),
   OFF_DUMP_URL: z.string().default('https://static.openfoodfacts.org/data/en.openfoodfacts.org.products.csv.gz'),
   OFF_DUMP_REFRESH_DAYS: z.coerce.number().int().min(1).max(90).default(7),
   /** Where products added to Open Food Facts are sold; empty to leave it out. */
@@ -111,5 +113,5 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 }
 
 export function testConfig(overrides: Partial<Config> = {}): Config {
-  return { ...loadConfig({ NODE_ENV: 'test', OFF_ENABLED: 'false', SCHEDULER_ENABLED: 'false' }), ...overrides };
+  return { ...loadConfig({ NODE_ENV: 'test', OFF_ENABLED: 'false', OFF_DUMP_ENABLED: 'false', SCHEDULER_ENABLED: 'false' }), ...overrides };
 }

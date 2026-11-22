@@ -28,6 +28,13 @@ export async function aiKitchenRoutes(app: FastifyInstance) {
   const ctx = app.ctx;
 
   /** Read a product from photos of its pack. Nothing is saved: the scan sheet fills in its form. */
+  app.post('/api/products/read-photos', PHOTO_LIMIT, async (req) => {
+    const auth = requireAuth(req);
+    const { photos } = parse(photosInput, req.body);
+    return readProductPhotos(ctx.config, toPhotos(photos), await loadCatalog(ctx.db, auth.household.id), ctx.fetch);
+  });
+
+  /** The same, for a product that exists (setting a size, say). */
   app.post<{ Params: { id: string } }>('/api/products/:id/read-photos', PHOTO_LIMIT, async (req) => {
     const auth = requireAuth(req);
     const { photos } = parse(photosInput, req.body);

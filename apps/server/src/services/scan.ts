@@ -1,7 +1,8 @@
 /** Turning a scanned barcode into a product: this household's products first, then Open Food Facts, else an unknown product to name later. */
 import { and, eq, isNull, notInArray } from 'drizzle-orm';
-import { expandReceiptText, isFoodGroup, normaliseUnit, type OffMatchSearchDto, type ParsedQuantity, parsePackQuantity, scannedProductName, tidyCapitals, toGrams } from '@snackoverflow/shared';
+import { expandReceiptText, isFoodGroup, normaliseUnit, type OffMatchDto, type OffMatchSearchDto, type ScanNewInput, type ParsedQuantity, parsePackQuantity, scannedProductName, tidyCapitals, toGrams } from '@snackoverflow/shared';
 import type { AppContext, Auth } from '../context';
+import type { Db } from '../db/client';
 import type { OffProduct } from './off';
 import { lookupLocalOff, searchLocalOff } from './offDump';
 import { barcodes, products } from '../db/schema';
@@ -9,10 +10,12 @@ import { ingredientAliases } from '../db/seed';
 import { findProductByBarcode, loadCatalog, measuresFor, offFoodGroups, packFields, type ProductRow, suggestCategory, suggestOffIngredient } from './catalog';
 
 export interface ResolvedProduct {
-  product: ProductRow;
-  /** False when nobody has named this barcode yet. */
+  /** Null when nobody knows the barcode: nothing is saved until someone names it. */
+  product: ProductRow | null;
   known: boolean;
   created: boolean;
+  /** For an unknown barcode, what Open Food Facts has without a name (brand, size, nutrition). */
+  prefill: OffMatchDto | null;
 }
 
 export async function resolveBarcode(ctx: AppContext, auth: Auth, code: string): Promise<ResolvedProduct> {
@@ -22,27 +25,20 @@ export async function resolveBarcode(ctx: AppContext, auth: Auth, code: string):
     // Only then, so a product that's complete is never looked up again.
     if (incompleteFromOff(existing, ctx.now())) {
       const filled = await fillFromOff(ctx, auth, existing, code);
-      if (filled) return { product: filled, known: true, created: false };
+      if (filled) return { product: filled, known: true, created: false, prefill: null };
     }
-    return { product: existing, known: true, created: false };
+    return { product: existing, known: true, created: false, prefill: null };
   }
 
   const off = await offFor(ctx, code);
   const catalog = await loadCatalog(ctx.db, auth.household.id);
-  if (existing) {
-    // Nobody has named it yet: Open Food Facts may know it by now (or was unreachable last time).
-    if (!off?.name) return { product: existing, known: false, created: false };
-    const [named] = await ctx.db.update(products).set(offValues(ctx, auth, off, catalog)).where(eq(products.id, existing.id)).returning();
-    ctx.live.publish(auth.household.id, 'products');
-    return { product: named!, known: true, created: false };
-  }
-  const values: typeof products.$inferInsert = off?.name ? offValues(ctx, auth, off, catalog) : { householdId: auth.household.id, name: null, source: 'scan' };
+  // Nobody has a name for it: nothing is saved (no product, no pack) until someone names it.
+  if (!off?.name) return { product: null, known: false, created: false, prefill: off ? matchDto(offValues(ctx, auth, { ...off, name: '' }, catalog), off) : null };
+  const values = offValues(ctx, auth, off, catalog);
 
   // Bought on a receipt but never scanned: link this barcode to that product rather than making a duplicate.
-  if (off?.name) {
-    const linked = await linkReceiptProduct(ctx, auth, code, off.name, values.ingredientId ?? null, values.packGrams ?? null);
-    if (linked) return { product: linked, known: true, created: false };
-  }
+  const linked = await linkReceiptProduct(ctx, auth, code, off.name, values.ingredientId ?? null, values.packGrams ?? null);
+  if (linked) return { product: linked, known: true, created: false, prefill: null };
 
   const result = await ctx.db.transaction(async (tx) => {
     const [p] = await tx.insert(products).values(values).returning();
@@ -62,10 +58,49 @@ export async function resolveBarcode(ctx: AppContext, auth: Auth, code: string):
   if (!result) {
     const theirs = await findProductByBarcode(ctx.db, auth.household.id, code);
     if (!theirs) throw new Error('Barcode vanished');
-    return { product: theirs, known: theirs.name !== null, created: false };
+    return { product: theirs, known: true, created: false, prefill: null };
   }
   ctx.live.publish(auth.household.id, 'products');
-  return { product: result, known: result.name !== null, created: true };
+  return { product: result, known: true, created: true, prefill: null };
+}
+
+/**
+ * A barcode nobody knew, now named: the product and its barcode, made in the caller's transaction.
+ * If someone else named the same barcode meanwhile, theirs is used.
+ */
+export async function createScannedProduct(
+  ctx: AppContext,
+  db: Db,
+  auth: Auth,
+  input: Omit<ScanNewInput, 'locationId' | 'count' | 'scannedAt'>,
+): Promise<ProductRow> {
+  const theirs = await findProductByBarcode(db, auth.household.id, input.barcode);
+  if (theirs?.name) return theirs;
+  // An unnamed one from before unknown barcodes stopped being saved: it's replaced.
+  if (theirs) await db.delete(products).where(eq(products.id, theirs.id));
+  const catalog = await loadCatalog(db, auth.household.id);
+  const pack = packFields(input.packAmount, input.packUnit, ctx.seed.units, measuresFor(input.ingredientId ?? null, catalog));
+  const [p] = await db
+    .insert(products)
+    .values({
+      householdId: auth.household.id,
+      name: input.name,
+      brand: input.brand ?? null,
+      imageUrl: input.imageUrl ?? null,
+      ingredientId: input.ingredientId ?? null,
+      shelfLifeCategoryId: input.shelfLifeCategoryId ?? null,
+      nutritionPer100g: input.nutritionPer100g ?? null,
+      servingGrams: input.servingGrams ?? null,
+      portionGrams: input.portionGrams ?? null,
+      foodGroup: input.foodGroup ?? null,
+      source: 'scan',
+      ...pack,
+    })
+    .returning();
+  if (!p) throw new Error('Could not save the product');
+  await db.insert(barcodes).values({ householdId: auth.household.id, code: input.barcode, productId: p.id });
+  ctx.live.publish(auth.household.id, 'products');
+  return p;
 }
 
 /**
@@ -205,24 +240,26 @@ export async function offMatches(ctx: AppContext, auth: Auth, q: string): Promis
     status: 'ok',
     results: found
       .filter((p) => p.name)
-      .map((p) => {
-        const v = offValues(ctx, auth, p, catalog);
-        return {
-          barcode: p.barcode,
-          name: v.name!,
-          brand: v.brand ?? null,
-          quantity: p.quantity,
-          packAmount: v.packGrams ? (v.packAmount ?? null) : null,
-          packUnit: v.packGrams ? (v.packUnit ?? null) : null,
-          ingredientId: v.ingredientId ?? null,
-          nutritionPer100g: p.nutritionPer100g,
-          kcalPer100g: p.nutritionPer100g?.kcal != null ? Math.round(p.nutritionPer100g.kcal) : null,
-          servingGrams: v.servingGrams ?? null,
-          portionGrams: v.portionGrams ?? null,
-          foodGroup: v.foodGroup ?? null,
-          imageUrl: p.imageUrl,
-        };
-      }),
+      .map((p) => matchDto(offValues(ctx, auth, p, catalog), p)),
+  };
+}
+
+/** An Open Food Facts product as the "What is it?" form uses it. */
+function matchDto(v: typeof products.$inferInsert, p: OffProduct): OffMatchDto {
+  return {
+    barcode: p.barcode,
+    name: v.name ?? '',
+    brand: v.brand ?? null,
+    quantity: p.quantity,
+    packAmount: v.packGrams ? (v.packAmount ?? null) : null,
+    packUnit: v.packGrams ? (v.packUnit ?? null) : null,
+    ingredientId: v.ingredientId ?? null,
+    nutritionPer100g: p.nutritionPer100g,
+    kcalPer100g: p.nutritionPer100g?.kcal != null ? Math.round(p.nutritionPer100g.kcal) : null,
+    servingGrams: v.servingGrams ?? null,
+    portionGrams: v.portionGrams ?? null,
+    foodGroup: v.foodGroup ?? null,
+    imageUrl: p.imageUrl,
   };
 }
 

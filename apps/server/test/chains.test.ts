@@ -105,3 +105,21 @@ describe('chains', () => {
     expect(id(after, 'Cola (Medium)')).toBe(id(before, 'Cola (Medium)'));
   });
 });
+
+describe('takeaways in Log food search', () => {
+  const chainTitles = (r: { source: string; title: string }[]) => r.filter((x) => x.source === 'chain').map((x) => x.title);
+
+  it("shows a few takeaways that only mention the words, all of them when the chain is named", async () => {
+    const api = await setup();
+    // "burger" is in two Burger Barn items' names, but the search doesn't name the chain: a few, last.
+    const plain = await api.get<{ source: string; title: string }[]>('/api/foods/search?q=burger');
+    expect(chainTitles(plain).length).toBeLessThanOrEqual(3);
+    expect(plain.at(-1)?.source).toBe('chain');
+    // Named by its nickname: the whole matching menu.
+    const named = await api.get<{ source: string; title: string }[]>('/api/foods/search?q=bb%20chips');
+    expect(chainTitles(named)).toEqual(['Chips (Small)', 'Chips (Large)']);
+    // An item asked for by its own name comes with the other foods, not last.
+    const byName = await api.get<{ source: string; title: string }[]>('/api/foods/search?q=apple%20pie');
+    expect(chainTitles(byName)).toEqual(['Apple Pie']);
+  });
+});

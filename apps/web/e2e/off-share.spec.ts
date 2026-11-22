@@ -17,6 +17,6 @@ test('name a new product and add it to Open Food Facts', async ({ page }, info) 
   await expect(share).not.toBeChecked();
   await share.check();
   await page.getByLabel('Brand').fill('Hedgerow Kitchen');
-  await page.getByRole('button', { name: 'Save' }).click();
+  await page.getByRole('button', { name: 'Add it', exact: true }).click();
   await expect(page.getByText('Added to Open Food Facts. Thanks for helping!')).toBeVisible();
 });

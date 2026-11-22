@@ -39,6 +39,8 @@ describe('scannedProductName', () => {
 
   it("doesn't add the brand to everyday foods, long names or long company names", () => {
     expect(scannedProductName('Semi Skimmed Milk', 'Tesco', { generic: true })).toBe('Semi Skimmed Milk');
+    // Linked to Crisps, but "Original" alone says nothing.
+    expect(scannedProductName('ORIGINAL', 'Pringles', { generic: true })).toBe('Pringles Original');
     expect(scannedProductName('Thick Cut Seville Orange Marmalade', 'Frank Cooper', branded)).toBe('Thick Cut Seville Orange Marmalade');
     expect(scannedProductName('Original', 'The Kellogg Company of Great Britain Ltd', branded)).toBe('Original');
     expect(scannedProductName('Original', null, branded)).toBe('Original');

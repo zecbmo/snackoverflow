@@ -1,12 +1,12 @@
 /** Every product the household has scanned or added: what it is, its pack size, barcodes and price. */
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useNavigate } from 'react-router';
 import { formatPackSize, formatPence, type ProductDto } from '@snackoverflow/shared';
 import { type Column, DataTable } from '../components/DataTable';
 import { Icon } from '../components/Icon';
 import { MenuButton, useMe } from '../components/Layout';
-import { Menu, PickerMenu } from '../components/Menu';
+import { Menu } from '../components/Menu';
 import { SidePanel, usePanelParam } from '../components/SidePanel';
 import { useToast } from '../components/Toast';
 import { PageTop, SearchBox, Toolbar } from '../components/Toolbar';
@@ -23,10 +23,8 @@ function packLabel(p: ProductDto): string {
 export function ProductsPage() {
   const me = useMe();
   const [q, setQ] = useState('');
-  const [params] = useSearchParams();
-  const [show, setShow] = useState<'all' | 'unnamed'>(params.get('unnamed') === '1' ? 'unnamed' : 'all');
   const [adding, setAdding] = useState(false);
-  const products = useProducts(q.trim(), show === 'unnamed');
+  const products = useProducts(q.trim());
   const [openId, openPanel, closePanel] = usePanelParam();
   const qc = useQueryClient();
   const toast = useToast();
@@ -56,17 +54,6 @@ export function ProductsPage() {
         }
       />
       <Toolbar search={<SearchBox value={q} onChange={setQ} placeholder="Name, brand or barcode" label="Search products" />}>
-        <PickerMenu
-          label="Filter"
-          icon="filter"
-          value={show}
-          defaultValue="all"
-          onChange={setShow}
-          options={[
-            { value: 'all', label: 'All products' },
-            { value: 'unnamed', label: 'Needs a name' },
-          ]}
-        />
       </Toolbar>
       <ErrorNote error={products.error} />
       {products.isPending ? (
@@ -95,8 +82,8 @@ export function ProductsPage() {
             badge: pricing && p.pricePence !== null ? <span className="text-sm text-muted">{formatPence(p.pricePence)}</span> : <Icon name="chevronRight" className="size-4 text-muted" />,
           })}
           empty={
-            <EmptyState title={show === 'unnamed' ? 'Everything has a name' : q ? 'Nothing matches' : 'No products yet'}>
-              {show === 'unnamed' ? 'Nice and tidy.' : q ? 'Try a different word or barcode.' : 'Scan something in, or add a product by hand.'}
+            <EmptyState title={q ? 'Nothing matches' : 'No products yet'}>
+              {q ? 'Try a different word or barcode.' : 'Scan something in, or add a product by hand.'}
             </EmptyState>
           }
         />

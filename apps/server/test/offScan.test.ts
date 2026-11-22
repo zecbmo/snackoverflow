@@ -5,7 +5,7 @@
  * products (see docs/testing/test-barcodes.md).
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { FOOD_GROUPS, type LocationDto, type ProductDto, type ScanAddResult, type StockItemDto } from '@snackoverflow/shared';
+import { FOOD_GROUPS, type LocationDto, type ScanAddResult, type ScanResult } from '@snackoverflow/shared';
 import { offFoodGroups } from '../src/services/catalog';
 import { type Client, FakeOff, makeTestApp, setupAdmin, type TestApp } from './helpers';
 
@@ -53,8 +53,8 @@ describe('what a scanned product is', () => {
 
   it("gives a branded food with no ingredient its category from Open Food Facts", async () => {
     expect((await scan(PRODUCTS.cola.code)).product).toMatchObject({ ingredientId: null, foodGroup: 'Drinks' });
-    // "Chicken & Mushroom" is a flavour: it isn't Mushrooms.
-    expect((await scan(PRODUCTS.potNoodle.code)).product).toMatchObject({ ingredientId: null, foodGroup: 'Grains & Cereals' });
+    // "Chicken & Mushroom" is a flavour: it isn't Mushrooms, it's instant noodles.
+    expect((await scan(PRODUCTS.potNoodle.code)).product).toMatchObject({ ingredientName: 'Noodles', foodGroup: 'Grains & Cereals' });
   });
 
   it("reads pack sizes however they're written", async () => {
@@ -78,6 +78,21 @@ describe('what a scanned product is', () => {
   });
 });
 
+describe('different foods are never one food', () => {
+  it('matches recipe lines to their own food, not a lookalike', async () => {
+    const lines = ['2 tbsp mayonnaise', '1 tbsp tomato ketchup', '1 tsp english mustard', '1 tsp black pepper', '1 red pepper', '2 tbsp natural yogurt', '150g greek yogurt', '1 tin kidney beans', '1 tin chickpeas', '2 limes', '1 orange', '1 pear', '200g cream cheese', '100g sweetcorn', '100g frozen peas', '2 wraps'];
+    const drafts = await api.post<{ text: string; ingredientName: string | null }[]>('/api/recipes/parse-lines', { lines });
+    expect(drafts.map((d) => d.ingredientName)).toEqual([
+      'Mayonnaise', 'Ketchup', 'Mustard', 'Black pepper', 'Red peppers', 'Natural yogurt', 'Greek yogurt', 'Kidney beans', 'Chickpeas', 'Limes', 'Oranges', 'Pears', 'Cream cheese', 'Sweetcorn', 'Frozen peas', 'Wraps',
+    ]);
+  });
+
+  it("links a jar of mayonnaise to Mayonnaise, not Ketchup", async () => {
+    t.off.products['5000184321064'] = { name: 'REAL MAYONNAISE', brand: "Hellmann's", quantity: '400 g', categories: ['en:sauces', 'en:emulsified-sauces', 'en:mayonnaises'] };
+    expect((await scan('5000184321064')).product).toMatchObject({ name: 'Real Mayonnaise', ingredientName: 'Mayonnaise', foodGroup: 'Sauces & Condiments' });
+  });
+});
+
 describe('products made before Open Food Facts had everything', () => {
   it('fills in a missing serving size and category on a later scan, then waits a month before asking again', async () => {
     t.off.products[PRODUCTS.cola.code] = { name: 'Coke Zero', brand: 'Coca-Cola', quantity: '330 mL', categories: [] };
@@ -97,20 +112,14 @@ describe('products made before Open Food Facts had everything', () => {
 });
 
 describe('naming an unknown barcode', () => {
-  it('dates the pack it scanned once the product has a shelf life', async () => {
-    const r = await scan('5099999999998', 'fridge');
-    expect(r.known).toBe(false);
-    const undatedAt = r.change.item.bestBefore;
+  it('adds the pack only when it is named, dated from its shelf life', async () => {
+    const r = await api.post<ScanResult>('/api/scan/add', { barcode: '5099999999981', locationId: loc.cupboard.id });
+    expect(r.status).toBe('unknown');
     const milk = (await api.get<{ id: string; name: string }[]>('/api/ingredients?q=milk')).find((i) => i.name === 'Milk')!;
-    await api.patch<ProductDto>(`/api/products/${r.product.id}`, { name: 'Farm shop milk', ingredientId: milk.id, packAmount: 1, packUnit: 'l' });
-    const [pack] = (await api.get<StockItemDto[]>('/api/stock')).filter((s) => s.productId === r.product.id);
-    // Unknown food in the fridge got the safety default; a cupboard pack has no date at all.
-    expect(pack?.bestBefore).toBe(undatedAt);
-    const c = await scan('5099999999981', 'cupboard');
-    expect(c.change.item.bestBefore).toBeNull();
-    await api.patch<ProductDto>(`/api/products/${c.product.id}`, { name: 'Farm shop milk', ingredientId: milk.id });
-    const [cupboardPack] = (await api.get<StockItemDto[]>('/api/stock')).filter((s) => s.productId === c.product.id);
-    expect(cupboardPack?.bestBefore).toBe('2026-11-20');
+    const named = await api.post<ScanAddResult>('/api/scan/new', { barcode: '5099999999981', locationId: loc.fridge.id, name: 'Farm shop milk', ingredientId: milk.id, packAmount: 1, packUnit: 'l', nutritionPer100g: { kcal: 64 } });
+    // Milk keeps 8 days from 12 November.
+    expect(named.change.item).toMatchObject({ bestBefore: '2026-11-20', locationName: 'Fridge', productName: 'Farm shop milk' });
+    expect(named.product).toMatchObject({ displayUnit: 'ml', nutritionPer100g: { kcal: 64 } });
   });
 });
 

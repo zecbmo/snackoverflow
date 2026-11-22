@@ -11,6 +11,8 @@ import {
   mergeStockInput,
   moveStockInput,
   type ScanAddResult,
+  type ScanResult,
+  scanNewInput,
   type ScanUseResult,
   scanInput,
   type StockEventDto,
@@ -20,6 +22,7 @@ import {
   type WasteSummaryDto,
 } from '@snackoverflow/shared';
 import { requireAdmin, requireAuth } from '../auth/session';
+import type { Auth } from '../context';
 import { backupsEnabled, listBackups, openBackup, runBackup } from '../backup';
 import {
   barcodes,
@@ -37,7 +40,7 @@ import { badRequest, HttpError, notFound, parse } from '../http';
 import { barcodesFor, findProductByBarcode, loadCatalog, productDto } from '../services/catalog';
 import { addByHand } from '../services/manualAdd';
 import { useAndLog } from '../services/planner';
-import { productById, resolveBarcode } from '../services/scan';
+import { createScannedProduct, productById, resolveBarcode } from '../services/scan';
 import {
   addPack,
   adjustPack,
@@ -171,21 +174,45 @@ export async function stockRoutes(app: FastifyInstance) {
   app.post<{ Params: { id: string } }>('/api/events/:id/undo', async (req) => change(req, (d) => undoEvent(d, req.params.id)));
 
   // --- Scanning ----------------------------------------------------------------------
-  app.post('/api/scan/add', async (req): Promise<ScanAddResult> => {
+  app.post('/api/scan/add', async (req): Promise<ScanResult> => {
     const auth = requireAuth(req);
     const input = parse(scanInput, req.body);
     const locationId = input.locationId ?? auth.user.lastLocationId ?? (await firstLocation(auth.household.id));
     if (!locationId) throw badRequest('Add a location first.');
+    await rememberLocation(auth, locationId);
     const resolved = await resolveBarcode(ctx, auth, input.barcode);
+    // Nobody knows it: nothing is saved until it's named (POST /api/scan/new).
+    if (!resolved.product) return { status: 'unknown', known: false, barcode: input.barcode, locationId, prefill: resolved.prefill };
+    const product = resolved.product;
     const addedOn = scannedOn(input.scannedAt, auth.household.timeZone);
-    const added = await change(req, (d) => addPack(d, { product: resolved.product, locationId, addedOn }));
-    if (auth.user.lastLocationId !== locationId) {
-      await ctx.db.update(users).set({ lastLocationId: locationId }).where(eq(users.id, auth.user.id));
-    }
+    const added = await change(req, (d) => addPack(d, { product, locationId, addedOn }));
     const { estimated, ...changeDto } = added;
-    const product = await productFor(auth.household.id, resolved.product.id);
-    return { status: 'added', known: resolved.known, product, change: changeDto, estimated };
+    return { status: 'added', known: true, product: await productFor(auth.household.id, product.id), change: changeDto, estimated };
   });
+
+  /** A barcode nobody knew, named: the product, its barcode and its packs, all at once or not at all. */
+  app.post('/api/scan/new', async (req): Promise<ScanAddResult> => {
+    const auth = requireAuth(req);
+    const { locationId: given, count, scannedAt, ...product } = parse(scanNewInput, req.body);
+    const locationId = given ?? auth.user.lastLocationId ?? (await firstLocation(auth.household.id));
+    if (!locationId) throw badRequest('Add a location first.');
+    const addedOn = scannedOn(scannedAt, auth.household.timeZone);
+    const { made, first } = await change(req, async (d) => {
+      const made = await createScannedProduct(ctx, d.db, auth, product);
+      const catalog = await loadCatalog(d.db, auth.household.id);
+      const first = await addPack(d, { product: made, locationId, addedOn, catalog });
+      for (let i = 1; i < count; i++) await addPack(d, { product: made, locationId, addedOn, catalog, bestBefore: first.item.bestBefore });
+      return { made, first };
+    });
+    await rememberLocation(auth, locationId);
+    const { estimated, ...changeDto } = first;
+    return { status: 'added', known: true, product: await productFor(auth.household.id, made.id), change: changeDto, estimated };
+  });
+
+  async function rememberLocation(auth: Auth, locationId: string) {
+    if (auth.user.lastLocationId === locationId) return;
+    await ctx.db.update(users).set({ lastLocationId: locationId }).where(eq(users.id, auth.user.id));
+  }
 
   app.post('/api/scan/use', async (req): Promise<ScanUseResult> => {
     const auth = requireAuth(req);

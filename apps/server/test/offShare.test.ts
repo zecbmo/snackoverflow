@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import type { OffShareResultDto, ProductDto, ScanAddResult, SessionDto } from '@snackoverflow/shared';
+import type { OffShareResultDto, ProductDto, ScanAddResult, ScanResult, SessionDto } from '@snackoverflow/shared';
 import type { Config } from '../src/config';
 import { packQuantityText } from '../src/services/offShare';
 import { type Client, FakeOff, makeTestApp, setupAdmin, type TestApp } from './helpers';
@@ -16,9 +16,10 @@ async function start(config: Partial<Config> = ACCOUNT) {
 }
 /** Scan an unknown barcode in and name it, like the "What is it?" sheet. */
 async function nameNew(code = NEW, patch: Record<string, unknown> = {}): Promise<ProductDto> {
-  const r = await api.post<ScanAddResult>('/api/scan/add', { barcode: code });
-  expect(r.known).toBe(false);
-  return api.patch<ProductDto>(`/api/products/${r.product.id}`, {
+  const r = await api.post<ScanResult>('/api/scan/add', { barcode: code });
+  expect(r.status).toBe('unknown');
+  const named = await api.post<ScanAddResult>('/api/scan/new', {
+    barcode: code,
     name: 'Greek style yogurt',
     brand: 'Dairy Co',
     packAmount: 4,
@@ -26,6 +27,7 @@ async function nameNew(code = NEW, patch: Record<string, unknown> = {}): Promise
     portionGrams: 125,
     ...patch,
   });
+  return named.product;
 }
 
 describe('adding products to Open Food Facts', () => {
@@ -81,8 +83,8 @@ describe('adding products to Open Food Facts', () => {
     const fromOff = (await api.post<ScanAddResult>('/api/scan/add', { barcode: KNOWN })).product;
     expect((await api.raw('POST', `/api/products/${fromOff.id}/off`)).statusCode).toBe(400);
 
-    const unnamed = (await api.post<ScanAddResult>('/api/scan/add', { barcode: NEW })).product;
-    expect((await api.raw('POST', `/api/products/${unnamed.id}/off`)).statusCode).toBe(400);
+    // A barcode nobody has named isn't saved at all, so there's nothing to send.
+    expect((await api.post<ScanResult>('/api/scan/add', { barcode: NEW })).status).toBe('unknown');
 
     // A weighed-item code from the shop's own scales.
     const weighed = await nameNew('2012345678903');

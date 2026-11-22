@@ -319,8 +319,10 @@ export async function putAway(deps: StockDeps, itemIds?: string[]): Promise<{ ad
       needsScan.push(item);
       continue;
     }
+    // Take it off the list first: if it's already gone (put away by another tap or phone), it isn't added twice.
+    const claimed = await db.delete(shoppingItems).where(eq(shoppingItems.id, item.id)).returning({ id: shoppingItems.id });
+    if (!claimed.length) continue;
     for (let i = 0; i < item.packs; i++) await addPack(deps, { product, locationId });
-    await db.delete(shoppingItems).where(eq(shoppingItems.id, item.id));
     added += item.packs;
   }
   return { added, needsScan };

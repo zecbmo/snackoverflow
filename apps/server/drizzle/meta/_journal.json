@@ -155,6 +155,13 @@
       "when": 1795344919397,
       "tag": "0021_off_checked",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1795347669346,
+      "tag": "0022_no_unnamed_products",
+      "breakpoints": true
     }
   ]
 }

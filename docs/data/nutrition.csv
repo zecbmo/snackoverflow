@@ -64,3 +64,25 @@ ice_cream,207,3.5,24.0,11.0,estimate,vanilla
 crisps,530,6.0,52.0,33.0,estimate,
 biscuits,480,6.0,65.0,22.0,estimate,
 chocolate,535,7.5,57.0,30.0,estimate,milk chocolate
+pears,50,0.3,12.5,0.1,estimate,raw
+limes,30,0.7,10.5,0.2,estimate,raw
+oranges,47,0.9,11.8,0.1,estimate,raw
+kale,33,2.9,4.4,0.9,estimate,raw
+sweetcorn,85,2.9,15.0,1.5,estimate,frozen or tinned
+single_cream,193,2.6,3.9,19.1,estimate,
+creme_fraiche,292,2.4,2.6,30.0,estimate,full fat
+red_leicester,400,24.0,0.1,34.0,estimate,
+cream_cheese,253,6.0,4.0,24.0,estimate,full fat
+cottage_cheese,98,11.0,3.4,4.3,estimate,
+brie,334,21.0,0.5,28.0,estimate,
+natural_yogurt,79,5.7,7.8,3.0,estimate,whole milk
+wraps,300,8.5,50.0,7.0,estimate,plain flour tortilla
+bread_rolls,260,9.0,48.0,3.5,estimate,white
+noodles,380,12.0,72.0,4.0,estimate,dried egg noodles
+black_pepper,255,11.0,64.0,3.3,estimate,ground
+kidney_beans,100,7.0,14.0,0.5,estimate,tinned drained
+butter_beans,77,6.0,12.0,0.4,estimate,tinned drained
+curry_sauce,90,1.5,9.0,5.0,estimate,jarred
+mayonnaise,690,1.0,1.3,75.0,estimate,full fat
+mustard,150,7.0,12.0,8.0,estimate,English
+brown_sauce,119,0.9,27.0,0.1,estimate,

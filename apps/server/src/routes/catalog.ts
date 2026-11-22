@@ -235,6 +235,7 @@ export async function catalogRoutes(app: FastifyInstance) {
           ingredientId: input.ingredientId ?? null,
           shelfLifeCategoryId: input.shelfLifeCategoryId ?? null,
           nutritionPer100g: input.nutritionPer100g ?? null,
+          servingGrams: input.servingGrams ?? null,
           portionGrams: input.portionGrams ?? null,
           foodGroup: input.foodGroup ?? null,
           source: 'manual',

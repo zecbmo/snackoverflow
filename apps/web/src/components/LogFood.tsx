@@ -13,6 +13,8 @@ import { useNavigate } from 'react-router';
 import {
   amountText,
   type BarcodeFoodDto,
+  type OffMatchDto,
+  type ProductDto,
   type CalendarDate,
   type FoodResultDto,
   type FoodSuggestionsDto,
@@ -194,7 +196,7 @@ type Picked = { kind: 'food'; food: FoodResultDto } | { kind: 'planned'; entry: 
 type Stage =
   | { kind: 'search' }
   | { kind: 'scan' }
-  | { kind: 'name'; productId: string }
+  | { kind: 'name'; barcode: string; prefill: OffMatchDto | null }
   | { kind: 'amount'; picked: Picked }
   | { kind: 'meal'; meal: SavedMealDto };
 
@@ -236,8 +238,8 @@ function LogFoodSheet({ initial, onClose }: { initial: Required<LogOptions>; onC
   return (
     <Sheet open onClose={onClose} title={STAGE_TITLE[stage.kind]}>
       {stage.kind === 'search' && <SearchStage date={date} setDate={setDate} slot={slot} setSlot={setSlot} onPick={(p) => setStage({ kind: 'amount', picked: p })} onScan={() => setStage({ kind: 'scan' })} onMeal={(meal) => setStage({ kind: 'meal', meal })} />}
-      {stage.kind === 'scan' && <ScanStage onBack={toSearch} onFood={pick} onUnknown={(productId) => setStage({ kind: 'name', productId })} />}
-      {stage.kind === 'name' && <NameStage productId={stage.productId} onBack={toSearch} onNamed={pick} />}
+      {stage.kind === 'scan' && <ScanStage onBack={toSearch} onFood={pick} onUnknown={(barcode, prefill) => setStage({ kind: 'name', barcode, prefill })} />}
+      {stage.kind === 'name' && <NameStage barcode={stage.barcode} prefill={stage.prefill} onBack={toSearch} onNamed={pick} />}
       {stage.kind === 'amount' && <AmountStep picked={stage.picked} date={date} slot={slot} onBack={toSearch} onLogged={toSearch} />}
       {stage.kind === 'meal' && <MealStage meal={stage.meal} date={date} slot={slot} onBack={toSearch} onLogged={toSearch} />}
     </Sheet>
@@ -324,7 +326,9 @@ function SearchStage({
     if (r.source !== 'off') return onPick({ kind: 'food', food: r });
     setOpening(r.id);
     try {
-      onPick({ kind: 'food', food: (await api.get<BarcodeFoodDto>(`/api/foods/barcode/${encodeURIComponent(r.id)}`)).food });
+      const found = await api.get<BarcodeFoodDto>(`/api/foods/barcode/${encodeURIComponent(r.id)}`);
+      if (!found.named) throw new Error("Open Food Facts doesn't have a name for that one.");
+      onPick({ kind: 'food', food: found.food });
     } catch (e) {
       toast.show(errorMessage(e), { tone: 'error' });
       setOpening(null);
@@ -502,7 +506,9 @@ function OffResults({
   const open = async (r: FoodResultDto) => {
     setOpening(r.id);
     try {
-      onPick((await api.get<BarcodeFoodDto>(`/api/foods/barcode/${encodeURIComponent(r.id)}`)).food);
+      const found = await api.get<BarcodeFoodDto>(`/api/foods/barcode/${encodeURIComponent(r.id)}`);
+      if (!found.named) throw new Error("Open Food Facts doesn't have a name for that one.");
+      onPick(found.food);
     } catch (e) {
       toast.show(errorMessage(e), { tone: 'error' });
     } finally {
@@ -560,7 +566,7 @@ function ScanFrame({ className }: { className: string }) {
 }
 
 /** The camera (or a typed barcode). Known barcodes go straight to "How much?"; new ones ask what they are. */
-function ScanStage({ onBack, onFood, onUnknown }: { onBack: () => void; onFood: (f: FoodResultDto) => void; onUnknown: (productId: string) => void }) {
+function ScanStage({ onBack, onFood, onUnknown }: { onBack: () => void; onFood: (f: FoodResultDto) => void; onUnknown: (barcode: string, prefill: OffMatchDto | null) => void }) {
   const toast = useToast();
   const [typed, setTyped] = useState('');
   const [busy, setBusy] = useState(false);
@@ -571,7 +577,7 @@ function ScanStage({ onBack, onFood, onUnknown }: { onBack: () => void; onFood: 
       try {
         const r = await api.get<BarcodeFoodDto>(`/api/foods/barcode/${encodeURIComponent(code)}`);
         if (r.named) onFood(r.food);
-        else onUnknown(r.productId);
+        else onUnknown(r.barcode, r.prefill);
       } catch (e) {
         toast.show(isOffline(e) ? 'No signal. Search for it instead: foods you have had before still show.' : errorMessage(e), { tone: 'error' });
         setBusy(false);
@@ -630,29 +636,41 @@ function ScanStage({ onBack, onFood, onUnknown }: { onBack: () => void; onFood: 
   );
 }
 
-/** A barcode nobody knows: name it (with its calories if you can) so everyone's phone knows it next time. */
-function NameStage({ productId, onBack, onNamed }: { productId: string; onBack: () => void; onNamed: (f: FoodResultDto) => void }) {
+/**
+ * A barcode nobody knows: name it (with its calories if you can) so everyone's phone knows it next
+ * time. Nothing is saved until Save: going back or closing leaves no trace.
+ */
+function NameStage({ barcode, prefill, onBack, onNamed }: { barcode: string; prefill: OffMatchDto | null; onBack: () => void; onNamed: (f: FoodResultDto) => void }) {
   const toast = useToast();
   const qc = useQueryClient();
   const [name, setName] = useState('');
-  const [size, setSize] = useState('');
-  const [unit, setUnit] = useState<'g' | 'ml'>('g');
-  const [kcal, setKcal] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [size, setSize] = useState(prefill?.packAmount && (prefill.packUnit === 'g' || prefill.packUnit === 'ml') ? String(prefill.packAmount) : '');
+  const [unit, setUnit] = useState<'g' | 'ml'>(prefill?.packUnit === 'ml' ? 'ml' : 'g');
   const sizeNum = Number(size);
+  // Open Food Facts gives calories per 100g: for the whole pack once its size is known.
+  const [kcal, setKcal] = useState(prefill?.kcalPer100g != null && prefill.packAmount && (prefill.packUnit === 'g' || prefill.packUnit === 'ml') ? String(Math.round((prefill.kcalPer100g * prefill.packAmount) / 100)) : '');
+  const [busy, setBusy] = useState(false);
   const kcalNum = Number(kcal);
   const needsSize = kcal.trim() !== '' && !(sizeNum > 0);
   const save = async () => {
     setBusy(true);
     try {
-      await api.patch(`/api/products/${productId}`, {
+      const p = await api.post<ProductDto>('/api/products', {
         name: name.trim(),
+        barcodes: [barcode],
+        ...(prefill?.brand ? { brand: prefill.brand } : {}),
+        ...(prefill?.imageUrl ? { imageUrl: prefill.imageUrl } : {}),
+        ...(prefill?.servingGrams ? { servingGrams: prefill.servingGrams } : {}),
         ...(sizeNum > 0 ? { packAmount: sizeNum, packUnit: unit } : {}),
         // Calories for the whole pack, stored per 100g (or ml) like everything else.
-        ...(sizeNum > 0 && kcal.trim() !== '' ? { nutritionPer100g: { kcal: Math.round((kcalNum * 100) / sizeNum) } } : {}),
+        ...(sizeNum > 0 && kcal.trim() !== ''
+          ? { nutritionPer100g: { ...(prefill?.nutritionPer100g ?? {}), kcal: Math.round((kcalNum * 100) / sizeNum) } }
+          : prefill?.nutritionPer100g
+            ? { nutritionPer100g: prefill.nutritionPer100g }
+            : {}),
       });
       await qc.invalidateQueries({ queryKey: ['products'] });
-      onNamed(await api.get<FoodResultDto>(`/api/foods/product/${productId}`));
+      onNamed(await api.get<FoodResultDto>(`/api/foods/product/${p.id}`));
     } catch (e) {
       toast.show(errorMessage(e), { tone: 'error' });
       setBusy(false);
@@ -667,7 +685,9 @@ function NameStage({ productId, onBack, onNamed }: { productId: string; onBack: 
       }}
     >
       <BackLink onClick={onBack} />
-      <p className="text-sm text-muted">Nobody knows this barcode yet, not even Open Food Facts. Name it once and everyone's phone will know it.</p>
+      <p className="text-sm text-muted">
+        {prefill ? 'Open Food Facts knows this barcode but not its name.' : "Nobody knows this barcode yet, not even Open Food Facts."} Name it once and everyone's phone will know it.
+      </p>
       <Field label="Name">{(id) => <TextInput id={id} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Corner shop samosa" autoFocus />}</Field>
       <div className="grid grid-cols-[1fr_5.5rem] items-end gap-2">
         <Field label="Pack size (optional)">{(id) => <TextInput id={id} inputMode="decimal" value={size} onChange={(e) => setSize(e.target.value)} placeholder="e.g. 120" />}</Field>

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import type { IngredientDto, ProductPhotoReadDto, RecipeDraftDto, RecipeDto, RecipeScanDto, ScanAddResult } from '@snackoverflow/shared';
+import type { IngredientDto, ProductPhotoReadDto, RecipeDraftDto, RecipeDto, RecipeScanDto, ScanResult } from '@snackoverflow/shared';
 import { readAllScans } from '../src/services/recipeScans';
 import { type Client, FakeOff, makeTestApp, setupAdmin, type TestApp } from './helpers';
 
@@ -63,16 +63,17 @@ const recipeAnswer = (ids: Record<string, IngredientDto>, extra: object = {}) =>
   ...extra,
 });
 
+/** A barcode nobody knows: nothing is saved, and the photos are read before it is. */
 async function unknownProduct(api: Client) {
-  const r = await api.post<ScanAddResult>('/api/scan/add', { barcode: '5099999999999' });
-  return r.product;
+  const r = await api.post<ScanResult>('/api/scan/add', { barcode: '5099999999999' });
+  expect(r.status).toBe('unknown');
 }
 
 describe('a product from photos of its pack', () => {
   it('is refused without an AI key', async () => {
     const { api } = await setup([], null);
-    const p = await unknownProduct(api);
-    expect((await api.raw('POST', `/api/products/${p.id}/read-photos`, { photos: [{ data: PHOTO, type: 'image/jpeg' }] })).statusCode).toBe(400);
+    await unknownProduct(api);
+    expect((await api.raw('POST', '/api/products/read-photos', { photos: [{ data: PHOTO, type: 'image/jpeg' }] })).statusCode).toBe(400);
   });
 
   it('reads the pack and fills in the form, keeping only what checks out', async () => {
@@ -89,8 +90,8 @@ describe('a product from photos of its pack', () => {
       }),
     ]);
     yogurt = ing.greek_yogurt!.id;
-    const p = await unknownProduct(api);
-    const out = await api.post<ProductPhotoReadDto>(`/api/products/${p.id}/read-photos`, {
+    await unknownProduct(api);
+    const out = await api.post<ProductPhotoReadDto>('/api/products/read-photos', {
       photos: [
         { data: PHOTO, type: 'image/jpeg' },
         { data: PHOTO, type: 'image/jpeg' },
@@ -108,7 +109,7 @@ describe('a product from photos of its pack', () => {
     // Both photos went to the model as images. Nothing was saved yet.
     const content = calls[0]!.messages[0]!.content as { type: string }[];
     expect(content.filter((c) => c.type === 'image')).toHaveLength(2);
-    expect((await api.get<{ name: string | null }>(`/api/products/${p.id}`)).name).toBeNull();
+    expect(await api.get<unknown[]>('/api/products')).toEqual([]);
   });
 
   it('drops label values that cannot be right, and says when it cannot read the pack', async () => {
@@ -116,18 +117,18 @@ describe('a product from photos of its pack', () => {
       () => ({ readable: true, name: 'Thing', brand: null, packAmount: -3, packUnit: 'g', ingredientId: 'made-up', nutritionPer100g: { kcal: 5000, protein: 1, carbs: 1, sugars: 1, fat: 1, saturates: 1, fibre: 1, salt: 1 } }),
       () => ({ readable: false, name: '', brand: null, packAmount: null, packUnit: null, ingredientId: null, nutritionPer100g: null }),
     ]);
-    const p = await unknownProduct(api);
-    const first = await api.post<ProductPhotoReadDto>(`/api/products/${p.id}/read-photos`, { photos: [{ data: PHOTO, type: 'image/jpeg' }] });
+    await unknownProduct(api);
+    const first = await api.post<ProductPhotoReadDto>('/api/products/read-photos', { photos: [{ data: PHOTO, type: 'image/jpeg' }] });
     expect(first).toMatchObject({ name: 'Thing', packAmount: null, packUnit: null, ingredientId: null, nutritionPer100g: null });
-    const second = await api.raw('POST', `/api/products/${p.id}/read-photos`, { photos: [{ data: PHOTO, type: 'image/jpeg' }] });
+    const second = await api.raw('POST', '/api/products/read-photos', { photos: [{ data: PHOTO, type: 'image/jpeg' }] });
     expect(second.statusCode).toBe(400);
     expect(second.json().error).toMatch(/Couldn't make out the product/);
   });
 
   it('only takes photos', async () => {
     const { api } = await setup();
-    const p = await unknownProduct(api);
-    expect((await api.raw('POST', `/api/products/${p.id}/read-photos`, { photos: [{ data: PHOTO, type: 'application/pdf' }] })).statusCode).toBe(400);
+    await unknownProduct(api);
+    expect((await api.raw('POST', '/api/products/read-photos', { photos: [{ data: PHOTO, type: 'application/pdf' }] })).statusCode).toBe(400);
   });
 });
 

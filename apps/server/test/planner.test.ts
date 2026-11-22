@@ -251,6 +251,10 @@ describe('shopping list', () => {
     const stock = await api.get<StockItemDto[]>('/api/stock');
     expect(stock).toHaveLength(2);
     expect(stock.every((s) => s.productName === 'Semi Skimmed Milk' && s.locationType === 'fridge')).toBe(true);
+    // Tapped again (or from another phone at the same moment): nothing is added twice.
+    const again = await Promise.all([api.post<{ added: number }>('/api/shopping/put-away', { itemIds: [items[0]!.id] }), api.post<{ added: number }>('/api/shopping/put-away', { itemIds: [items[0]!.id] })]);
+    expect(again.map((x) => x.added)).toEqual([0, 0]);
+    expect(await api.get<StockItemDto[]>('/api/stock')).toHaveLength(2);
   });
 
   it('puts a staple on the list by itself when stock drops below its level', async () => {

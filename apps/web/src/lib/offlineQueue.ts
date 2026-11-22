@@ -53,23 +53,39 @@ export function removeQueued(id: string) {
   save(load().filter((s) => s.id !== id));
 }
 
-let syncing: Promise<{ synced: number; dropped: number }> | null = null;
+let syncing: Promise<SyncResult> | null = null;
+
+/** What a sync did: sent, refused, and barcodes nobody knew (nothing saved: scan them again to name them). */
+export interface SyncResult {
+  synced: number;
+  dropped: number;
+  unknown: string[];
+}
 
 /** Send queued scans in order. Stops at the first network failure; drops scans the server rejects. */
-export function syncQueue(): Promise<{ synced: number; dropped: number }> {
+export function syncQueue(): Promise<SyncResult> {
   syncing ??= (async () => {
     let synced = 0;
     let dropped = 0;
+    const unknown: string[] = [];
     try {
       for (const scan of load()) {
         try {
           if (scan.mode === 'log') await api.post('/api/plan', scan.body ?? {});
-          else await api.post(`/api/scan/${scan.mode}`, {
+          else {
+            const r = await api.post<{ status?: string }>(`/api/scan/${scan.mode}`, {
             barcode: scan.barcode,
             locationId: scan.mode === 'eat' ? undefined : scan.locationId,
             ...(scan.mode === 'add' ? { scannedAt: scan.scannedAt } : {}),
-            ...(scan.mode === 'eat' && scan.slot ? { slot: scan.slot } : {}),
-          });
+              ...(scan.mode === 'eat' && scan.slot ? { slot: scan.slot } : {}),
+            });
+            // Nobody knows it: nothing was added. It needs naming, which needs the person.
+            if (r?.status === 'unknown' && scan.barcode) {
+              unknown.push(scan.barcode);
+              save(load().filter((s) => s.id !== scan.id));
+              continue;
+            }
+          }
           synced++;
         } catch (e) {
           if (isOffline(e)) break;
@@ -82,7 +98,7 @@ export function syncQueue(): Promise<{ synced: number; dropped: number }> {
     } finally {
       syncing = null;
     }
-    return { synced, dropped };
+    return { synced, dropped, unknown };
   })();
   return syncing;
 }
@@ -101,11 +117,11 @@ export function useQueuedCount(): number {
 }
 
 /** Keep trying while anything is queued: on reconnect, on focus and every 30 seconds. */
-export function startQueueSync(onSynced: (r: { synced: number; dropped: number }) => void): () => void {
+export function startQueueSync(onSynced: (r: SyncResult) => void): () => void {
   const run = () => {
     if (load().length === 0) return;
     void syncQueue().then((r) => {
-      if (r.synced || r.dropped) onSynced(r);
+      if (r.synced || r.dropped || r.unknown.length) onSynced(r);
     });
   };
   window.addEventListener('online', run);

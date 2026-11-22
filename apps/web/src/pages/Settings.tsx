@@ -540,7 +540,7 @@ function OffCopyCard({ canRefresh }: { canRefresh: boolean }) {
       <div className="mb-2 flex items-center justify-between gap-3">
         <div>
           <h2 className="font-bold">Open Food Facts</h2>
-          <p className="text-sm text-muted">A copy of the products sold in {where}, for searching as you type in Log food. Updated every {s?.refreshDays ?? 7} days.</p>
+          <p className="text-sm text-muted">The app's own copy of the products sold in {where}: searching as you type, and barcodes that work with no signal. Updated by itself every {s?.refreshDays ?? 7} days, or now.</p>
         </div>
         {canRefresh && (
           <Button variant="primary" disabled={running || !s} onClick={() => void refresh()}>

@@ -105,14 +105,16 @@ export async function plannerRoutes(app: FastifyInstance) {
     const auth = requireAuth(req);
     const input = parse(scanInput, req.body);
     const resolved = await resolveBarcode(ctx, auth, input.barcode);
-    const r = await inTx(req, (d) => logEaten(d, resolved.product, input.slot), 'plan', 'stock');
-    const [catalog, codes] = await Promise.all([loadCatalog(ctx.db, auth.household.id), barcodesFor(ctx.db, [resolved.product.id])]);
+    const product = resolved.product;
+    if (!product) throw badRequest("Nobody knows that barcode yet. Scan it in Log food to say what it is.");
+    const r = await inTx(req, (d) => logEaten(d, product, input.slot), 'plan', 'stock');
+    const [catalog, codes] = await Promise.all([loadCatalog(ctx.db, auth.household.id), barcodesFor(ctx.db, [product.id])]);
     let change = null;
     if (r.stockChanged) {
       const [ev] = await ctx.db.select().from(stockEvents).where(and(eq(stockEvents.mealPlanEntryId, r.entry.id))).orderBy(desc(stockEvents.seq)).limit(1);
       if (ev) change = { item: await getStockItem(ctx.db, auth, ctx.now(), ev.stockItemId), eventId: ev.id };
     }
-    return { entry: r.entry, product: productDto(resolved.product, codes.get(resolved.product.id) ?? [], catalog), change };
+    return { entry: r.entry, product: productDto(product, codes.get(product.id) ?? [], catalog), change };
   });
 
   // --- Shopping list -------------------------------------------------------------------

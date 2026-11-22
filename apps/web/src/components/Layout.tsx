@@ -8,7 +8,7 @@ import { configureBackgroundChecks, flushSharedFile, forgetDevice, requestNotifi
 import { startQueueSync, syncQueue, useQueuedCount } from '../lib/offlineQueue';
 import { hasServer, isNative, serverUrl } from '../lib/platform';
 import { useToast } from './Toast';
-import { useInbox, useProducts, useRecipes, useSession, useStock } from '../lib/queries';
+import { useInbox, useRecipes, useSession, useStock } from '../lib/queries';
 import { Icon, type IconName } from './Icon';
 import { LogFoodProvider, useLogFood } from './LogFood';
 import { SETTINGS_PATHS } from './SettingsShell';
@@ -40,7 +40,6 @@ interface MenuLink {
 }
 
 function useMenuSections(): { title: string; links: MenuLink[] }[] {
-  const unnamed = useProducts('', true).data?.length ?? 0;
   const recipes = useRecipes().data?.length;
   const portions = (useStock().data ?? []).filter((s) => s.isMeal).length;
   return [
@@ -61,7 +60,7 @@ function useMenuSections(): { title: string; links: MenuLink[] }[] {
     },
     {
       title: 'Household',
-      links: [{ to: '/settings', label: 'Settings', icon: 'sliders', badge: unnamed ? `${unnamed} unnamed` : undefined, also: SETTINGS_PATHS }],
+      links: [{ to: '/settings', label: 'Settings', icon: 'sliders', also: SETTINGS_PATHS }],
     },
   ];
 }
@@ -102,7 +101,12 @@ function OfflineBanner() {
         type="button"
         className="min-h-11 font-semibold text-accent-text"
         onClick={() =>
-          void syncQueue().then((r) => toast.show(r.synced ? `Synced ${r.synced} ${r.synced === 1 ? 'change' : 'changes'}.` : 'Still offline. Will try again soon.'))
+          void syncQueue().then((r) =>
+            toast.show(
+              (r.synced || r.unknown.length ? `Synced ${r.synced} ${r.synced === 1 ? 'change' : 'changes'}.` : 'Still offline. Will try again soon.') +
+                (r.unknown.length ? ` ${r.unknown.length} ${r.unknown.length === 1 ? "barcode wasn't" : "barcodes weren't"} recognised: scan again to name ${r.unknown.length === 1 ? 'it' : 'them'}.` : ''),
+            ),
+          )
         }
       >
         Sync now
@@ -351,7 +355,7 @@ function Sidebar() {
               <p className="px-2.5 pb-1 text-[0.6875rem] font-semibold uppercase tracking-wider text-muted">{s.title}</p>
             )}
             {s.links.map((l) => (
-              <SideLink key={l.to} {...l} badge={l.badge?.replace(' unnamed', ' new')} collapsed={collapsed} />
+              <SideLink key={l.to} {...l} badge={l.badge} collapsed={collapsed} />
             ))}
           </div>
         ))}
@@ -454,7 +458,10 @@ export function AppShell({ bare = false }: { bare?: boolean }) {
       signedIn
         ? startQueueSync((r) => {
             void qc.invalidateQueries({ queryKey: ['stock'] });
-            toast.show(`Synced ${r.synced} ${r.synced === 1 ? 'change' : 'changes'} made offline.${r.dropped ? ` ${r.dropped} couldn't be added.` : ''}`);
+            const unknown = r.unknown.length
+              ? ` ${r.unknown.length === 1 ? `Barcode ${r.unknown[0]} wasn't` : `${r.unknown.length} barcodes weren't`} recognised, so ${r.unknown.length === 1 ? "it wasn't" : "they weren't"} added: scan ${r.unknown.length === 1 ? 'it' : 'them'} again to say what ${r.unknown.length === 1 ? 'it is' : 'they are'}.`
+              : '';
+            toast.show(`Synced ${r.synced} ${r.synced === 1 ? 'change' : 'changes'} made offline.${r.dropped ? ` ${r.dropped} couldn't be added.` : ''}${unknown}`);
           })
         : undefined,
     [signedIn, qc, toast],

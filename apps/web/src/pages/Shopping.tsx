@@ -85,7 +85,10 @@ export function ShoppingPage() {
     await refresh();
     await qc.invalidateQueries({ queryKey: ['shopping', 'running-low'] });
   };
+  const [puttingAway, setPuttingAway] = useState(false);
   const putAway = async () => {
+    if (puttingAway) return;
+    setPuttingAway(true);
     try {
       const r = await api.post<{ added: number; needsScan: ShoppingItemDto[] }>('/api/shopping/put-away', {});
       await refresh();
@@ -93,6 +96,8 @@ export function ShoppingPage() {
       setPutting(r);
     } catch (e) {
       toast.show(errorMessage(e), { tone: 'error' });
+    } finally {
+      setPuttingAway(false);
     }
   };
 
@@ -149,7 +154,7 @@ export function ShoppingPage() {
   );
   const putAwayButton =
     ticked.length > 0 ? (
-      <Button variant="primary" onClick={() => void putAway()}>
+      <Button variant="primary" disabled={puttingAway} onClick={() => void putAway()}>
         Put away {ticked.length} ticked item{ticked.length === 1 ? '' : 's'}
       </Button>
     ) : null;

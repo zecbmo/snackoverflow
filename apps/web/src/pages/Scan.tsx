@@ -1,7 +1,8 @@
 /**
  * The till experience: the camera stays open, every barcode gives a beep, a big
  * tick and a strip with the name and estimated best-before. Unknown barcodes get
- * an amber flash and a quick "what is it?" sheet. Undo on every scan. Where it goes is a row
+ * an amber flash and a quick "what is it?" sheet; nothing of theirs is saved until
+ * they're named, so walking away leaves no trace. Undo on every scan. Where it goes is a row
  * of buttons at the bottom, in reach of a thumb. Scanning is for putting shopping away: food
  * you've used or eaten is taken out from the stock row or Log food (which has its own scanner).
  */
@@ -9,7 +10,24 @@ import { darkSystemBars } from '../lib/theme';
 import { useQueryClient } from '@tanstack/react-query';
 import { type PointerEvent as ReactPointerEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
-import { formatFullDate, formatPackSize, isFoodGroup, MEAL_SLOTS, type MealSlot, type OffMatchDto, type OffMatchSearchDto, type ProductDto, type ProductPhotoReadDto, type ScanAddResult, type StockItemDto } from '@snackoverflow/shared';
+import {
+  FOOD_GROUPS,
+  formatFullDate,
+  formatPackSize,
+  isFoodGroup,
+  isShareableBarcode,
+  MEAL_SLOTS,
+  type MealSlot,
+  type Nutrition,
+  type OffMatchDto,
+  type OffMatchSearchDto,
+  type ProductDto,
+  type ProductPhotoReadDto,
+  type ScanAddResult,
+  type ScanResult,
+  type ScanUnknownResult,
+  type StockItemDto,
+} from '@snackoverflow/shared';
 import { Icon, locationIcon } from '../components/Icon';
 import { useMe } from '../components/Layout';
 import { useLogFood } from '../components/LogFood';
@@ -29,6 +47,8 @@ interface Entry {
   key: number;
   barcode: string;
   add?: ScanAddResult;
+  /** Nobody knows the barcode: nothing is saved until it's named. */
+  unknown?: ScanUnknownResult;
   /** Saved on the phone with no signal; sent when back online. */
   queued?: QueuedScan;
   error?: string;
@@ -45,6 +65,17 @@ const COOLDOWN_MS = 2000;
 function packLabel(p: ProductDto): string {
   const size = formatPackSize(p.packAmount, p.packUnit);
   return size ? ` ${size}` : '';
+}
+
+/** Calories as the label gives them: by the serving when it has one, else per 100g (or ml). */
+function kcalLabel(p: ProductDto): string {
+  const kcal = p.nutritionPer100g?.kcal;
+  const per = p.displayUnit === 'ml' ? 'ml' : 'g';
+  if (p.servingGrams) {
+    const serving = `${Math.round(p.servingGrams * 10) / 10}${per} a serving`;
+    return kcal == null ? serving : `${serving}, ${Math.round((kcal * p.servingGrams) / 100)} kcal`;
+  }
+  return kcal == null ? 'Calories not known' : `${Math.round(kcal)} kcal per 100${per}`;
 }
 
 function readStoredLocation(): string | null {
@@ -98,11 +129,18 @@ export function ScanPage() {
       last.current = { code, at: now };
       const key = nextKey.current++;
       try {
-        const r = await api.post<ScanAddResult>('/api/scan/add', { barcode: code, locationId: addLocationId ?? undefined });
+        const r = await api.post<ScanResult>('/api/scan/add', { barcode: code, locationId: addLocationId ?? undefined });
+        if (r.status === 'unknown') {
+          // Nothing saved: it's added once it has a name.
+          setEntries((all) => [{ key, barcode: code, unknown: r }, ...all]);
+          beep('warn');
+          setFlash({ kind: 'unknown', n: key });
+          setSheet('name');
+          return;
+        }
         setEntries((all) => [{ key, barcode: code, add: r }, ...all]);
-        beep(r.known ? 'ok' : 'warn');
-        setFlash({ kind: r.known ? 'ok' : 'unknown', n: key });
-        if (!r.known) setSheet('name');
+        beep('ok');
+        setFlash({ kind: 'ok', n: key });
         void qc.invalidateQueries({ queryKey: ['stock'] });
       } catch (e) {
         if (isOffline(e)) {
@@ -134,6 +172,11 @@ export function ScanPage() {
   }, [flash]);
 
   const undo = async (entry: Entry) => {
+    // Never saved: just put it away.
+    if (entry.unknown) {
+      update(entry.key, { undone: true });
+      return;
+    }
     if (entry.queued) {
       removeQueued(entry.queued.id);
       update(entry.key, { undone: true });
@@ -170,8 +213,10 @@ export function ScanPage() {
   };
 
   const live = entries.filter((e) => !e.undone && !e.error);
-  const packsScanned = live.reduce((n, e) => n + 1 + (e.extra ?? 0), 0);
-  const needsName = live.filter((e) => e.add && !e.add.known && !e.add.product.name).length;
+  const added = live.filter((e) => !e.unknown);
+  const packsScanned = added.reduce((n, e) => n + 1 + (e.extra ?? 0), 0);
+  // Barcodes nobody knows that haven't been named: not added.
+  const needsName = live.filter((e) => e.unknown).length;
   const pickLocation = (id: string) => {
     setAddLocation(id);
     try {
@@ -269,7 +314,7 @@ export function ScanPage() {
               {needsName > 0 && (
                 <>
                   <br />
-                  {needsName} {needsName === 1 ? 'needs' : 'need'} a name
+                  {needsName} not added: {needsName === 1 ? 'it needs' : 'they need'} a name
                 </>
               )}
             </span>
@@ -284,20 +329,31 @@ export function ScanPage() {
       </div>
 
       <KeyboardSheet open={sheet === 'keyboard'} onClose={() => setSheet(null)} onSubmit={(code) => void handleCode(code)} />
+      {current?.unknown && (
+        <NameSheet
+          key={current.key}
+          open={sheet === 'name'}
+          target={{ kind: 'new', unknown: current.unknown }}
+          onClose={() => setSheet(null)}
+          onAdded={(r) => {
+            update(current.key, { unknown: undefined, add: r });
+            void qc.invalidateQueries({ queryKey: ['stock'] });
+          }}
+        />
+      )}
       {current?.add && (
         <NameSheet
           key={current.key}
           open={sheet === 'name'}
-          product={current.add.product}
+          target={{ kind: 'size', product: current.add.product }}
           onClose={() => setSheet(null)}
-          onSaved={(p) => {
+          onSized={(p) => {
             const add = current.add;
             if (!add) return;
-            update(current.key, { add: { ...add, product: p, known: true } });
-            // Named now, so the pack has a best-before estimated: show it on the card.
+            update(current.key, { add: { ...add, product: p } });
             void api
               .get<{ item: StockItemDto }>(`/api/stock/${add.change.item.id}`)
-              .then(({ item }) => update(current.key, { add: { ...add, product: p, known: true, change: { ...add.change, item }, estimated: item.bestBefore !== null } }))
+              .then(({ item }) => update(current.key, { add: { ...add, product: p, change: { ...add.change, item } } }))
               .catch(() => undefined);
           }}
         />
@@ -315,7 +371,7 @@ export function ScanPage() {
         <ul className="mb-4 flex flex-col divide-y divide-line">
           {live.map((e) => {
             const item = e.add?.change.item ?? null;
-            const name = e.add ? (e.add.product.name ?? 'Unnamed product') : e.barcode;
+            const name = e.add ? (e.add.product.name ?? e.barcode) : e.barcode;
             return (
               <li key={e.key}>
                 {item ? (
@@ -331,6 +387,10 @@ export function ScanPage() {
                     </span>
                     <Icon name="chevronRight" className="size-5 text-muted" />
                   </Link>
+                ) : e.unknown ? (
+                  <p className="py-3">
+                    <span className="font-semibold">Barcode {e.barcode}</span> <span className="text-muted">not added: nobody named it</span>
+                  </p>
                 ) : (
                   <p className="py-3">
                     <span className="font-semibold">Barcode {e.barcode}</span> <span className="text-muted">will sync when you're online</span>
@@ -379,6 +439,7 @@ interface Review {
  * something and Save appears; saving puts the card away.
  */
 function ResultCard({ entry, onUndo, onDate, onName, onSave }: { entry: Entry; onUndo: () => void; onDate: () => void; onName: () => void; onSave: (r: Review) => Promise<void> }) {
+  const locations = useLocations().data ?? [];
   const [brand, setBrand] = useState<boolean | null>(null);
   const [packs, setPacks] = useState(1);
   const [saving, setSaving] = useState(false);
@@ -402,22 +463,22 @@ function ResultCard({ entry, onUndo, onDate, onName, onSave }: { entry: Entry; o
     title = entry.barcode;
     detail = entry.error;
     canUndo = false;
+  } else if (entry.unknown) {
+    const where = locations.find((l) => l.id === entry.unknown!.locationId)?.name ?? 'stock';
+    label = 'New barcode: not added yet';
+    labelClass = 'text-fresh-amber-text';
+    title = `Barcode ${entry.barcode}`;
+    detail = `Name it to add it to ${where}. Skip it and nothing is saved.`;
+    primary = { text: 'Name it', onClick: onName };
   } else {
-    const { product, change, estimated, known } = entry.add!;
-    if (!known && !product.name) {
-      label = 'New barcode';
-      labelClass = 'text-fresh-amber-text';
-      title = 'Needs a name';
-      detail = `Added to ${change.item.locationName}. Name it now or later.`;
-      primary = { text: 'Name it', onClick: onName };
-    } else {
+    const { product, change, estimated } = entry.add!;
+    {
       naming = brandInName(product);
       reviewable = true;
       const name = naming && brand !== null ? (brand ? naming.withBrand : naming.bare) : product.name;
       label = `Added to ${change.item.locationName}`;
       title = `${name}${packLabel(product)}`;
-      const serving = product.servingGrams ? ` · ${Math.round(product.servingGrams * 10) / 10}${product.displayUnit === 'ml' ? 'ml' : 'g'} a serving` : '';
-      detail = `${change.item.bestBefore ? `Best before ${formatFullDate(change.item.bestBefore)}${estimated ? ' (estimated)' : ''}` : 'No best-before date yet'}${serving}`;
+      detail = `${change.item.bestBefore ? `Best before ${formatFullDate(change.item.bestBefore)}${estimated ? ' (estimated)' : ''}` : 'No best-before date'} · ${kcalLabel(product)}`;
       primary = { text: 'Change date', onClick: onDate };
       // Nobody knows how big the pack is (Open Food Facts didn't say): the amount can't be shown until it's set.
       needsSize = !product.packAmount;
@@ -459,8 +520,8 @@ function ResultCard({ entry, onUndo, onDate, onName, onSave }: { entry: Entry; o
           </Button>
         )}
         {canUndo && !dirty && (
-          <Button variant="danger" size="sm" onClick={onUndo}>
-            Undo
+          <Button variant={entry.unknown ? 'outline' : 'danger'} size="sm" onClick={onUndo}>
+            {entry.unknown ? 'Skip' : 'Undo'}
           </Button>
         )}
       </div>
@@ -530,22 +591,49 @@ function KeyboardSheet({ open, onClose, onSubmit }: { open: boolean; onClose: ()
   );
 }
 
-function NameSheet({ open, product, onClose, onSaved }: { open: boolean; product: ProductDto; onClose: () => void; onSaved: (p: ProductDto) => void }) {
+type NameTarget = { kind: 'new'; unknown: ScanUnknownResult } | { kind: 'size'; product: ProductDto };
+
+/**
+ * "What is it?": a barcode nobody knows, named, then added (product and pack together, so closing
+ * it saves nothing), or the pack size of a product that has none. Asks the calories too.
+ */
+function NameSheet({
+  open,
+  target,
+  onClose,
+  onAdded,
+  onSized,
+}: {
+  open: boolean;
+  target: NameTarget;
+  onClose: () => void;
+  onAdded?: (r: ScanAddResult) => void;
+  onSized?: (p: ProductDto) => void;
+}) {
   const ingredients = useIngredients().data ?? [];
   const qc = useQueryClient();
   const toast = useToast();
-  const [name, setName] = useState(product.name ?? '');
-  const [amount, setAmount] = useState(product.packAmount ? String(product.packAmount) : '');
-  const [unit, setUnit] = useState(product.packUnit ?? 'g');
-  const [ingredientId, setIngredientId] = useState(product.ingredientId ?? '');
-  const [saving, setSaving] = useState(false);
-  const canShare = canShareWithOff(product, useMe().features);
-  const [share, setShare] = useState(() => canShare && rememberedShare());
-  const [brand, setBrand] = useState(product.brand ?? '');
-  const shareId = useId();
   const me = useMe();
-  // Read from photos of the pack (AI): fills the form in, and the label's nutrition is saved with it.
-  const [nutrition, setNutrition] = useState<ProductPhotoReadDto['nutritionPer100g']>(null);
+  const isNew = target.kind === 'new';
+  const product = target.kind === 'size' ? target.product : null;
+  const prefill = target.kind === 'new' ? target.unknown.prefill : null;
+  const [name, setName] = useState(product?.name ?? prefill?.name ?? '');
+  const [amount, setAmount] = useState(product?.packAmount ? String(product.packAmount) : prefill?.packAmount ? String(prefill.packAmount) : '');
+  const [unit, setUnit] = useState(product?.packUnit ?? prefill?.packUnit ?? 'g');
+  const [ingredientId, setIngredientId] = useState(product?.ingredientId ?? prefill?.ingredientId ?? '');
+  const [foodGroup, setFoodGroup] = useState(product?.ownFoodGroup ?? prefill?.foodGroup ?? '');
+  const [saving, setSaving] = useState(false);
+  const barcodes = product?.barcodes ?? (target.kind === 'new' ? [target.unknown.barcode] : []);
+  const canShare = me.features.offContribute && (product ? canShareWithOff(product, me.features) : barcodes.some(isShareableBarcode));
+  const [share, setShare] = useState(() => canShare && rememberedShare());
+  const [brand, setBrand] = useState(product?.brand ?? prefill?.brand ?? '');
+  const shareId = useId();
+  // The label's nutrition: from a photo, an Open Food Facts match, or what Open Food Facts had without a name.
+  const [nutrition, setNutrition] = useState<Nutrition | null>(product?.nutritionPer100g ?? prefill?.nutritionPer100g ?? null);
+  const [kcal, setKcal] = useState(() => {
+    const k = (product?.nutritionPer100g ?? prefill?.nutritionPer100g)?.kcal;
+    return k != null ? String(Math.round(k)) : '';
+  });
   const [reading, setReading] = useState(false);
   const [fromPhoto, setFromPhoto] = useState(false);
   const readPhotos = async (files: FileList | null) => {
@@ -553,7 +641,7 @@ function NameSheet({ open, product, onClose, onSaved }: { open: boolean; product
     setReading(true);
     try {
       const photos = await Promise.all([...files].slice(0, 4).map(photoBody));
-      const r = await api.post<ProductPhotoReadDto>(`/api/products/${product.id}/read-photos`, { photos });
+      const r = await api.post<ProductPhotoReadDto>(product ? `/api/products/${product.id}/read-photos` : '/api/products/read-photos', { photos });
       setName(r.name);
       if (r.brand) setBrand(r.brand);
       if (r.packAmount) {
@@ -562,6 +650,7 @@ function NameSheet({ open, product, onClose, onSaved }: { open: boolean; product
       }
       if (r.ingredientId) setIngredientId(r.ingredientId);
       setNutrition(r.nutritionPer100g);
+      if (r.nutritionPer100g?.kcal != null) setKcal(String(Math.round(r.nutritionPer100g.kcal)));
       setFromPhoto(true);
     } catch (e) {
       toast.show(errorMessage(e), { tone: 'error' });
@@ -593,36 +682,56 @@ function NameSheet({ open, product, onClose, onSaved }: { open: boolean; product
       setAmount(String(m.packAmount));
       setUnit(m.packUnit ?? 'g');
     }
-    if (m.ingredientId) setIngredientId(m.ingredientId);
-    if (m.nutritionPer100g) setNutrition(m.nutritionPer100g);
+    setIngredientId(m.ingredientId ?? '');
+    setFoodGroup(m.foodGroup ?? '');
+    if (m.nutritionPer100g) {
+      setNutrition(m.nutritionPer100g);
+      if (m.nutritionPer100g.kcal != null) setKcal(String(Math.round(m.nutritionPer100g.kcal)));
+    }
     setOffFound(null);
   };
-  // Suggest the ingredient from the name as it's typed.
-  const suggestion = !match && name.length >= 3 ? ingredients.find((i) => name.toLowerCase().includes(i.name.toLowerCase().replace(/s$/, ''))) : undefined;
+  // Suggest the ingredient from the name as it's typed (not once a match has said what it is).
+  const suggestion = !match && !ingredientId && name.length >= 3 ? ingredients.find((i) => name.toLowerCase().includes(i.name.toLowerCase().replace(/s$/, ''))) : undefined;
+  const chosenIngredient = ingredientId || suggestion?.id || '';
+  const liquid = unit === 'ml' || unit === 'l';
+  const kcalNum = kcal.trim() === '' ? null : Number(kcal);
+  const kcalBad = kcalNum !== null && (!Number.isFinite(kcalNum) || kcalNum > 900);
   const save = async () => {
     setSaving(true);
+    const source = match ?? prefill;
+    const fields = {
+      name: name.trim(),
+      ...(brand.trim() ? { brand: brand.trim() } : product ? { brand: null } : {}),
+      ...(source?.servingGrams ? { servingGrams: source.servingGrams } : {}),
+      ...(source?.portionGrams ? { portionGrams: source.portionGrams } : {}),
+      ...(source?.imageUrl ? { imageUrl: source.imageUrl } : {}),
+      // The calories typed (or checked) win over what the label reading or Open Food Facts said.
+      ...(kcalNum !== null ? { nutritionPer100g: { ...(nutrition ?? {}), kcal: kcalNum } } : nutrition ? { nutritionPer100g: nutrition } : {}),
+      packAmount: amount ? Number(amount) : null,
+      packUnit: amount ? unit : null,
+      ingredientId: chosenIngredient || null,
+      // A category of its own only when it isn't one of the household's foods (that has one).
+      foodGroup: !chosenIngredient && isFoodGroup(foodGroup) ? foodGroup : null,
+    };
     try {
-      const p = await api.patch<ProductDto>(`/api/products/${product.id}`, {
-        name,
-        ...(share || fromPhoto || match ? { brand: brand.trim() || null } : {}),
-        ...(match?.servingGrams ? { servingGrams: match.servingGrams } : {}),
-        ...(match?.portionGrams ? { portionGrams: match.portionGrams } : {}),
-        ...(match?.foodGroup && isFoodGroup(match.foodGroup) && !(ingredientId || suggestion?.id) ? { foodGroup: match.foodGroup } : {}),
-        ...(match?.imageUrl ? { imageUrl: match.imageUrl } : {}),
-        ...(nutrition ? { nutritionPer100g: nutrition } : {}),
-        packAmount: amount ? Number(amount) : null,
-        packUnit: amount ? unit : null,
-        ingredientId: (ingredientId || suggestion?.id) ?? null,
-      });
-      onSaved(p);
+      let saved: ProductDto;
+      if (target.kind === 'new') {
+        const r = await api.post<ScanAddResult>('/api/scan/new', { barcode: target.unknown.barcode, locationId: target.unknown.locationId, ...fields });
+        saved = r.product;
+        onAdded?.(r);
+        toast.show(`Added. Everyone's phone will know ${saved.name} now.`);
+      } else {
+        saved = await api.patch<ProductDto>(`/api/products/${target.product.id}`, fields);
+        onSized?.(saved);
+        toast.show('Saved.');
+      }
       void qc.invalidateQueries({ queryKey: ['products'] });
       void qc.invalidateQueries({ queryKey: ['stock'] });
-      toast.show(`Saved. Everyone's phone will know ${p.name} now.`);
       onClose();
       if (canShare) rememberShare(share);
       // Carries on after the sheet closes, so scanning isn't held up.
-      if (share)
-        shareWithOff(p.id)
+      if (share && canShare)
+        shareWithOff(saved.id)
           .then((r) => {
             toast.show(r.message);
             void qc.invalidateQueries({ queryKey: ['products'] });
@@ -635,14 +744,19 @@ function NameSheet({ open, product, onClose, onSaved }: { open: boolean; product
     }
   };
   return (
-    <Sheet open={open} onClose={onClose} title="What is it?">
+    <Sheet open={open} onClose={onClose} title={isNew ? 'What is it?' : 'Pack size'}>
       <form
         className="flex flex-col gap-4"
         onSubmit={(e) => {
           e.preventDefault();
-          if (name.trim()) void save();
+          if (name.trim() && !kcalBad) void save();
         }}
       >
+        {isNew && (
+          <p className="text-sm text-muted">
+            {prefill ? 'Open Food Facts knows this barcode but not its name.' : 'Nobody knows this barcode yet.'} It's added once it has a name; close this and nothing is saved.
+          </p>
+        )}
         {me.features.ai && (
           <div className="flex flex-col gap-1">
             <label className={`inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border border-line bg-card px-4 font-semibold hover:bg-card-muted ${reading ? 'opacity-60' : ''}`}>
@@ -657,45 +771,47 @@ function NameSheet({ open, product, onClose, onSaved }: { open: boolean; product
             </p>
           </div>
         )}
-        <div className="flex flex-col gap-2">
-          <div className="flex items-end gap-2">
-            <label className="flex min-w-0 flex-1 flex-col gap-1.5 text-sm font-medium">
-              Find it on Open Food Facts
-              <TextInput
-                value={offQuery}
-                onChange={(e) => setOffQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key !== 'Enter') return;
-                  e.preventDefault();
-                  void searchOff();
-                }}
-                enterKeyHint="search"
-                placeholder="e.g. Pringles sour cream"
-              />
-            </label>
-            <Button variant="outline" disabled={offBusy || offQuery.trim().length < 2} onClick={() => void searchOff()}>
-              {offBusy ? 'Searching…' : 'Search'}
-            </Button>
+        {isNew && (
+          <div className="flex flex-col gap-2">
+            <div className="flex items-end gap-2">
+              <label className="flex min-w-0 flex-1 flex-col gap-1.5 text-sm font-medium">
+                Find it on Open Food Facts
+                <TextInput
+                  value={offQuery}
+                  onChange={(e) => setOffQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Enter') return;
+                    e.preventDefault();
+                    void searchOff();
+                  }}
+                  enterKeyHint="search"
+                  placeholder="e.g. Pringles sour cream"
+                />
+              </label>
+              <Button variant="outline" disabled={offBusy || offQuery.trim().length < 2} onClick={() => void searchOff()}>
+                {offBusy ? 'Searching…' : 'Search'}
+              </Button>
+            </div>
+            {offFound && offFound.status !== 'ok' && (
+              <p className="text-sm text-muted">{offFound.status === 'busy' ? 'Open Food Facts is busy. Try again in a minute.' : "Open Food Facts can't be reached just now. Type the details in instead."}</p>
+            )}
+            {offFound?.status === 'ok' && offFound.results.length === 0 && <p className="text-sm text-muted">Nothing found. Try fewer words, or type the details in.</p>}
+            {offFound?.status === 'ok' && offFound.results.length > 0 && (
+              <ul aria-label="Open Food Facts matches" className="max-h-56 divide-y divide-line overflow-y-auto rounded-lg border border-line">
+                {offFound.results.map((m) => (
+                  <li key={m.barcode}>
+                    <button type="button" onClick={() => pickMatch(m)} className="flex min-h-11 w-full flex-col justify-center px-3 py-1.5 text-left hover:bg-card-muted">
+                      <span className="font-semibold">{m.name}</span>
+                      <span className="text-sm text-muted">{[m.brand, m.quantity, m.kcalPer100g != null ? `${m.kcalPer100g} kcal per 100g` : null].filter(Boolean).join(' · ') || 'Open Food Facts'}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {match && <p className="text-sm text-muted">Filled in from Open Food Facts{match.nutritionPer100g ? ', with its nutrition' : ''}. Change the name if you like, then save.</p>}
           </div>
-          {offFound && offFound.status !== 'ok' && (
-            <p className="text-sm text-muted">{offFound.status === 'busy' ? 'Open Food Facts is busy. Try again in a minute.' : "Open Food Facts can't be reached just now. Type the details in instead."}</p>
-          )}
-          {offFound?.status === 'ok' && offFound.results.length === 0 && <p className="text-sm text-muted">Nothing found. Try fewer words, or type the details in.</p>}
-          {offFound?.status === 'ok' && offFound.results.length > 0 && (
-            <ul aria-label="Open Food Facts matches" className="max-h-56 divide-y divide-line overflow-y-auto rounded-lg border border-line">
-              {offFound.results.map((m) => (
-                <li key={m.barcode}>
-                  <button type="button" onClick={() => pickMatch(m)} className="flex min-h-11 w-full flex-col justify-center px-3 py-1.5 text-left hover:bg-card-muted">
-                    <span className="font-semibold">{m.name}</span>
-                    <span className="text-sm text-muted">{[m.brand, m.quantity, m.kcalPer100g != null ? `${m.kcalPer100g} kcal per 100g` : null].filter(Boolean).join(' · ') || 'Open Food Facts'}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          {match && <p className="text-sm text-muted">Filled in from Open Food Facts{match.nutritionPer100g ? ', with its nutrition' : ''}. Change the name if you like, then save.</p>}
-        </div>
-        <Field label="Name">{(id) => <TextInput id={id} autoFocus={!me.features.ai} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Greek yogurt" />}</Field>
+        )}
+        <Field label="Name">{(id) => <TextInput id={id} data-autofocus={isNew && !me.features.ai ? true : undefined} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Greek yogurt" />}</Field>
         <div className="grid grid-cols-[1fr_7rem] gap-3">
           <Field label="Pack size">{(id) => <TextInput id={id} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="Optional" />}</Field>
           <Field label="Unit">
@@ -710,9 +826,12 @@ function NameSheet({ open, product, onClose, onSaved }: { open: boolean; product
             )}
           </Field>
         </div>
+        <Field label={`Calories per 100${liquid ? 'ml' : 'g'}`} hint="From the nutrition label. Optional, but your diary needs it." error={kcalBad ? 'That looks too high: nothing is over 900 kcal per 100g.' : null}>
+          {(id) => <TextInput id={id} inputMode="decimal" value={kcal} onChange={(e) => setKcal(e.target.value.replace(/[^0-9.]/g, ''))} placeholder="kcal" />}
+        </Field>
         <Field label="Which ingredient is it?" hint="Lets recipes find it. Leave blank for things like crisps or chocolate bars.">
           {(id) => (
-            <Select id={id} value={ingredientId || suggestion?.id || ''} onChange={(e) => setIngredientId(e.target.value)}>
+            <Select id={id} value={chosenIngredient} onChange={(e) => setIngredientId(e.target.value)}>
               <option value="">None</option>
               {ingredients.map((i) => (
                 <option key={i.id} value={i.id}>
@@ -722,6 +841,20 @@ function NameSheet({ open, product, onClose, onSaved }: { open: boolean; product
             </Select>
           )}
         </Field>
+        {!chosenIngredient && (
+          <Field label="Category">
+            {(id) => (
+              <Select id={id} value={foodGroup} onChange={(e) => setFoodGroup(e.target.value)}>
+                <option value="">Not set</option>
+                {FOOD_GROUPS.map((g) => (
+                  <option key={g} value={g}>
+                    {g}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+        )}
         {canShare && (
           <div className="flex min-h-11 items-start gap-3">
             <input
@@ -742,13 +875,13 @@ function NameSheet({ open, product, onClose, onSaved }: { open: boolean; product
             </div>
           </div>
         )}
-        {(share || fromPhoto || match) && <Field label="Brand">{(id) => <TextInput id={id} value={brand} onChange={(e) => setBrand(e.target.value)} placeholder="Optional" />}</Field>}
+        <Field label="Brand">{(id) => <TextInput id={id} value={brand} onChange={(e) => setBrand(e.target.value)} placeholder="Optional" />}</Field>
         <div className="grid grid-cols-2 gap-3">
           <Button variant="outline" size="lg" onClick={onClose}>
-            Later
+            {isNew ? "Don't add it" : 'Cancel'}
           </Button>
-          <Button type="submit" variant="primary" size="lg" disabled={!name.trim() || saving}>
-            Save
+          <Button type="submit" variant="primary" size="lg" disabled={!name.trim() || saving || kcalBad}>
+            {isNew ? 'Add it' : 'Save'}
           </Button>
         </div>
       </form>

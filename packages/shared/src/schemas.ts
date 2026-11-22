@@ -88,7 +88,8 @@ export const shelfLifeInput = z.object({
 
 export const nutritionInput = z
   .object({
-    kcal: z.number().min(0).nullish(),
+    // Per 100g: nothing is over 900 (pure fat).
+    kcal: z.number().min(0).max(900, "That's too high: nothing is over 900 kcal per 100g.").nullish(),
     protein: z.number().min(0).nullish(),
     carbs: z.number().min(0).nullish(),
     sugars: z.number().min(0).nullish(),
@@ -136,6 +137,16 @@ export const productInput = z.object({
   barcodes: z.array(z.string().trim().regex(/^[0-9A-Za-z-]{4,64}$/, 'Not a valid barcode')).optional(),
 });
 export const updateProductInput = productInput.partial();
+
+/** A barcode nobody knew, named: the product and its packs are made together, or not at all. */
+export const scanNewInput = productInput.omit({ barcodes: true }).extend({
+  barcode: z.string().trim().regex(/^[0-9A-Za-z-]{4,64}$/, 'Not a valid barcode'),
+  locationId: id.optional(),
+  count: z.number().int().min(1).max(24).default(1),
+  /** When the scan really happened, for scans queued offline. */
+  scannedAt: z.iso.datetime({ offset: true }).optional(),
+});
+export type ScanNewInput = z.infer<typeof scanNewInput>;
 
 // --- Stock ----------------------------------------------------------------------
 

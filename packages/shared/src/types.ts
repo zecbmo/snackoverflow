@@ -256,6 +256,22 @@ export interface ScanAddResult {
   estimated: boolean;
 }
 
+/**
+ * A barcode nobody knows (not this household, and Open Food Facts has no name for it). Nothing was
+ * saved: the product and its pack are only made once someone names it (POST /api/scan/new).
+ */
+export interface ScanUnknownResult {
+  status: 'unknown';
+  known: false;
+  barcode: string;
+  /** Where it would go. */
+  locationId: string;
+  /** What Open Food Facts has for it without a name (brand, size, nutrition), to start the form from. */
+  prefill: OffMatchDto | null;
+}
+
+export type ScanResult = ScanAddResult | ScanUnknownResult;
+
 export type ScanUseResult =
   | { status: 'used'; product: ProductDto; change: StockChangeDto; packsLeft: number }
   | { status: 'not-in-stock'; product: ProductDto | null };
@@ -709,11 +725,10 @@ export interface OffMatchSearchDto {
 }
 
 /** A barcode scanned in Log food: the food, and whether anyone has named it yet. */
-export interface BarcodeFoodDto {
-  food: FoodResultDto;
-  productId: string;
-  named: boolean;
-}
+/** A barcode in Log food: a food to log, or one nobody knows yet (nothing is saved until it's named). */
+export type BarcodeFoodDto =
+  | { named: true; food: FoodResultDto; productId: string }
+  | { named: false; food: null; productId: null; barcode: string; prefill: OffMatchDto | null };
 
 /** Food set aside for planned meals (planned meals warn, they don't lock stock). */
 export interface EarmarkDto {

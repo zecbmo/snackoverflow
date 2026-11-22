@@ -37,7 +37,7 @@ export const keys = {
   stock: ['stock'] as const,
   stockItem: (id: string) => ['stock', id] as const,
   locations: ['locations'] as const,
-  products: (q = '', unnamed = false) => ['products', q, unnamed] as const,
+  products: (q = '') => ['products', q] as const,
   product: (id: string) => ['products', 'one', id] as const,
   productStock: (id: string) => ['stock', 'product', id] as const,
   ingredients: ['ingredients'] as const,
@@ -68,10 +68,10 @@ export const useStock = () => useQuery({ queryKey: keys.stock, queryFn: () => ap
 export const useStockItem = (id: string) =>
   useQuery({ queryKey: keys.stockItem(id), queryFn: () => api.get<{ item: StockItemDto; events: StockEventDto[] }>(`/api/stock/${id}`), enabled: Boolean(id) });
 export const useLocations = () => useQuery({ queryKey: keys.locations, queryFn: () => api.get<LocationDto[]>('/api/locations') });
-export const useProducts = (q = '', unnamed = false) =>
+export const useProducts = (q = '') =>
   useQuery({
-    queryKey: keys.products(q, unnamed),
-    queryFn: () => api.get<ProductDto[]>(`/api/products?q=${encodeURIComponent(q)}${unnamed ? '&unnamed=1' : ''}`),
+    queryKey: keys.products(q),
+    queryFn: () => api.get<ProductDto[]>(`/api/products?q=${encodeURIComponent(q)}`),
   });
 export const useProduct = (id: string) => useQuery({ queryKey: keys.product(id), queryFn: () => api.get<ProductDto>(`/api/products/${id}`), enabled: Boolean(id) });
 export const useProductStock = (id: string) =>

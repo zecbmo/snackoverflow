@@ -37,7 +37,7 @@ import { listRecipes } from './recipes';
 import { resolveBarcode } from './scan';
 import { listStock, type StockDeps } from './stock';
 
-const LIMITS = { kitchen: 12, recipes: 8, products: 10, ingredients: 10, chains: 15, off: 15 };
+const LIMITS = { kitchen: 12, recipes: 8, products: 10, ingredients: 10, chains: 15, chainsAside: 3, off: 15 };
 type IngredientRow = typeof ingredients.$inferSelect;
 type ChainItem = Awaited<ReturnType<typeof searchChainItems>>[number];
 type FavKind = 'product' | 'recipe' | 'ingredient' | 'chain';
@@ -107,6 +107,9 @@ const blank = { favourite: false, usualServings: null } as const;
  * (bananas, a loaf), else by weight from 100g (chicken, rice). A product with a serving size on
  * its label is eaten by the serving. Other snacks and multipacks keep their pack or item.
  */
+/** Packs this size or smaller are one portion: Log food starts at the whole pack. */
+const SMALL_PACK_GRAMS = 150;
+
 function eatBy(p: ProductRow, first: StockItemDto | undefined): FoodResultDto['eatBy'] {
   const per100 = p.nutritionPer100g?.kcal;
   const kcal = (grams: number) => (per100 == null ? null : Math.round((per100 * grams) / 100));
@@ -117,6 +120,8 @@ function eatBy(p: ProductRow, first: StockItemDto | undefined): FoodResultDto['e
   if (!first || !p.ingredientId || !p.packGrams || p.portionGrams || p.recipeId) return null;
   const one = itemOf(first);
   if (one) return { grams: one.grams, unit: one.name, label: `1 ${one.name} (${Math.round(one.grams)}g)`, kcal: kcal(one.grams) };
+  // A small pack (a yoghurt pot, a snack bag) is eaten whole: 100g of a 125g pot isn't how anyone eats it.
+  if (p.packGrams <= SMALL_PACK_GRAMS) return null;
   const ml = first.displayUnit === 'ml';
   const grams = ml ? 100 * (first.densityGPerMl ?? 1) : 100;
   return { grams, unit: null, label: ml ? '100ml' : '100g', kcal: kcal(grams) };
@@ -400,6 +405,8 @@ export async function searchFoods(ctx: AppContext, auth: Auth, q: string): Promi
   ]);
   const productsById = new Map(productRows.map((p) => [p.id, p]));
   const out: FoodResultDto[] = [];
+  /** Takeaways that only matched in passing: listed last. */
+  const aside = new Set<FoodResultDto>();
 
   // In the kitchen: leftovers one pack at a time, everything else one row per product. Stock
   // arrives in best-before order, so with no query this is "use these first".
@@ -432,16 +439,33 @@ export async function searchFoods(ctx: AppContext, auth: Auth, q: string): Promi
     )) {
       out.push(ingredientResult(i, kitchen));
     }
-    for (const c of await searchChainItems(db, query, { limit: LIMITS.chains })) out.push(chainResult(c));
+    // Takeaways: all of them when you name the chain ("maccies", "greggs") or an item by its name
+    // ("big mac"); otherwise a few, after the shop-bought foods, so "semi skimmed" isn't a wall of
+    // café drinks "with semi skimmed milk".
+    const named = await namesAChain(db, query);
+    const items = await searchChainItems(db, query, { limit: named ? LIMITS.chains : LIMITS.chainsAside });
+    for (const c of items) {
+      const r = chainResult(c);
+      if (!named && !c.name.toLowerCase().startsWith(query.trim().toLowerCase())) aside.add(r);
+      out.push(r);
+    }
     // The local copy of Open Food Facts, as you type (when it's kept).
     if (ctx.config.OFF_DUMP_ENABLED) out.push(...(await offResults(ctx, auth, await searchLocalOff(db, query, LIMITS.off))));
   }
   // What you've had before, and your stars, first within each group.
-  const ranked = out.map((r) => personalise(r, mine.me));
+  const ranked = out.map((r) => ({ r, personal: personalise(r, mine.me) }));
   return ranked
-    .map((r, i) => ({ r, i, boost: r.favourite ? 0 : r.usualServings !== null ? 1 : 2 }))
-    .sort((a, b) => groupOf(a.r) - groupOf(b.r) || a.boost - b.boost || a.i - b.i)
+    .map(({ r, personal }, i) => ({ r: personal, i, group: aside.has(r) ? 6 : groupOf(personal), boost: personal.favourite ? 0 : personal.usualServings !== null ? 1 : 2 }))
+    .sort((a, b) => a.group - b.group || a.boost - b.boost || a.i - b.i)
     .map((x) => x.r);
+}
+
+/** Whether a search names a takeaway chain, by its name or a nickname ("maccies big mac"). */
+async function namesAChain(db: Db, query: string): Promise<boolean> {
+  const plain = (x: string) => ` ${x.toLowerCase().replace(/['’]/g, '').replace(/[^a-z0-9]+/g, ' ').trim()} `;
+  const q = plain(query);
+  const rows = await db.select({ name: chains.name, aliases: chains.aliases }).from(chains);
+  return rows.some((c) => [c.name, ...(c.aliases ?? [])].some((n) => n.trim() && q.includes(plain(n))));
 }
 
 function groupOf(r: FoodResultDto): number {
@@ -566,7 +590,13 @@ async function foodExists(db: Db, auth: Auth, kind: SavedMealItem['kind'], refId
 
 /** Search Open Food Facts by name (on request: it limits searches). Barcodes you already have are left out. */
 export async function searchOff(ctx: AppContext, auth: Auth, q: string): Promise<OffSearchDto> {
-  if (!ctx.config.OFF_ENABLED || !q.trim()) return { status: 'unavailable', results: [] };
+  if (!q.trim()) return { status: 'unavailable', results: [] };
+  // The app's own copy first: no network, no rate limit.
+  if (ctx.config.OFF_DUMP_ENABLED) {
+    const local = await searchLocalOff(ctx.db, q, LIMITS.off);
+    if (local.length) return { status: 'ok', results: await offResults(ctx, auth, local) };
+  }
+  if (!ctx.config.OFF_ENABLED) return { status: 'unavailable', results: [] };
   const r = await ctx.off.search(q);
   if (r.status === 'busy') return { status: 'busy', results: [] };
   if (r.status === 'failed') return { status: 'unavailable', results: [] };
@@ -614,12 +644,13 @@ async function offResults(ctx: AppContext, auth: Auth, products: OffProduct[]): 
   return results;
 }
 
-/** A barcode scanned or picked in Log food: this household's product (made from Open Food Facts, or unnamed). */
+/** A barcode scanned or picked in Log food: this household's product (made from Open Food Facts), or one nobody knows (nothing saved). */
 export async function barcodeFood(ctx: AppContext, auth: Auth, code: string): Promise<BarcodeFoodDto> {
   const resolved = await resolveBarcode(ctx, auth, code);
+  if (!resolved.product) return { named: false, food: null, productId: null, barcode: code, prefill: resolved.prefill };
   const kitchen = await loadKitchen(ctx.db, auth, ctx.now());
   const mine = await personal(ctx.db, auth, ctx.now());
-  return { food: personalise(productResult(resolved.product, kitchen), mine.me), productId: resolved.product.id, named: resolved.product.name !== null };
+  return { named: true, food: personalise(productResult(resolved.product, kitchen), mine.me), productId: resolved.product.id };
 }
 
 /** One product as a Log food result (after naming an unknown barcode, say). */

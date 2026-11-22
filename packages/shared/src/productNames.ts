@@ -72,7 +72,10 @@ export function scannedProductName(name: string, brand: string | null | undefine
   // A stock code typed in front of the name ("098381 Pringles Paprika") isn't part of it.
   const tidy = tidyCapitals(name.replace(/^\s*\d{5,}\s+(?=\p{L})/u, ''));
   const b = brand ? tidyCapitals(brand) : '';
-  if (!b || opts.generic) return tidy;
+  if (!b) return tidy;
+  // A food that's one of the household's generic foods is called what it is ("Semi Skimmed Milk", not
+  // "Tesco Semi Skimmed Milk"), unless its name is only a variety: crisps called "Original" still need "Pringles".
+  if (opts.generic && !onlyDescribes(tidy)) return tidy;
   if (b.length > MAX_BRAND_CHARS || b.split(' ').length > MAX_BRAND_WORDS) return tidy;
   // Already says the brand ("Pringles Original", "Coca-Cola Zero").
   if (plain(tidy).includes(plain(b))) return tidy;

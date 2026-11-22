@@ -17,7 +17,7 @@ import { PageTop } from '../components/Toolbar';
 import { Button, Card, EmptyState, Pill, Spinner } from '../components/ui';
 import { api } from '../lib/api';
 import { amountLabel, dateLabel, greeting, longToday, stateLabel, toneClasses, toneFor, toneMeaning } from '../lib/format';
-import { useCalories, usePlan, useProducts, useRunningLow, useShopping, useStock, useWasteReport } from '../lib/queries';
+import { useCalories, usePlan, useRunningLow, useShopping, useStock, useWasteReport } from '../lib/queries';
 import { changeLine, weightLabel } from './Dashboard';
 import { itemTitle } from './Shopping';
 
@@ -56,7 +56,6 @@ export function TodayPage() {
   const waste = useWasteReport('month').data;
   const thisMonth = waste?.periods.at(-1);
   const avg7 = useCalories('me').data?.avg7 ?? null;
-  const unnamed = useProducts('', true).data ?? [];
   const soonLimit = addDays(me.today, 3);
   const soon = (stock.data ?? []).filter((i) => i.state !== 'frozen' && i.bestBefore !== null && i.bestBefore <= soonLimit);
   const shown = soon.slice(0, 8);
@@ -164,17 +163,6 @@ export function TodayPage() {
             </Card>
           )}
 
-          {unnamed.length > 0 && (
-            <Card className="col-span-2 flex items-center gap-3 p-4">
-              <div className="min-w-0 flex-1">
-                <p className="font-semibold">{unnamed.length === 1 ? '1 product needs a name' : `${unnamed.length} products need a name`}</p>
-                <p className="text-sm text-muted">Name it once and everyone's phone will know it.</p>
-              </div>
-              <Link to="/products?unnamed=1" className="inline-flex min-h-10 shrink-0 items-center rounded-lg bg-strong px-3 text-sm font-semibold text-strong-ink lg:min-h-7 lg:rounded-md">
-                Name them
-              </Link>
-            </Card>
-          )}
           <ShoppingSummary />
         </aside>
       </div>

@@ -283,7 +283,7 @@ describe('Open Food Facts and barcodes', () => {
     expect(e.kcal).toBe(160);
     // A "serving" that is the whole pack isn't one: the pack is the serving already.
     off.products['5000159461123'] = { name: 'Flapjack', quantity: '80 g', servingGrams: 80, nutritionPer100g: { kcal: 450 } };
-    expect((await api.get<BarcodeFoodDto>('/api/foods/barcode/5000159461123')).food.eatBy).toBeNull();
+    expect((await api.get<BarcodeFoodDto>('/api/foods/barcode/5000159461123')).food?.eatBy).toBeNull();
   });
 
   it('fills in a pack size and serving size Open Food Facts has learned since, without touching the name', async () => {
@@ -309,19 +309,34 @@ describe('Open Food Facts and barcodes', () => {
     expect(await api.get<OffSearchDto>('/api/foods/off?q=snickers')).toEqual({ status: 'unavailable', results: [] });
   });
 
-  it('names an unknown barcode, and asks Open Food Facts again later', async () => {
+  it('saves nothing for an unknown barcode, and asks Open Food Facts again next time', async () => {
     const unknown = await api.get<BarcodeFoodDto>('/api/foods/barcode/0123456789');
-    expect(unknown).toMatchObject({ named: false, food: { title: 'Unnamed product', kcalPerServing: null } });
+    expect(unknown).toMatchObject({ named: false, food: null, productId: null, barcode: '0123456789' });
+    expect(await api.get<ProductDto[]>('/api/products')).toEqual([]);
     // Open Food Facts learns it; the next scan picks it up.
     off.products['0123456789'] = { name: 'Flapjack', quantity: '90 g', nutritionPer100g: { kcal: 450 } };
     const again = await api.get<BarcodeFoodDto>('/api/foods/barcode/0123456789');
-    expect(again).toMatchObject({ named: true, productId: unknown.productId, food: { title: 'Flapjack', kcalPerServing: 405 } });
+    expect(again).toMatchObject({ named: true, food: { title: 'Flapjack', kcalPerServing: 405 } });
+  });
+
+  it('offers what Open Food Facts has for a barcode it has no name for', async () => {
+    off.products['0123456780'] = { name: null, brand: 'Solution pharm', quantity: '250 ml', nutritionPer100g: { kcal: 406 } };
+    const r = await api.get<BarcodeFoodDto>('/api/foods/barcode/0123456780');
+    expect(r).toMatchObject({ named: false, prefill: { brand: 'Solution pharm', packAmount: 250, packUnit: 'ml', kcalPer100g: 406 } });
+  });
+
+  it('starts a small pot at the whole pot, not 100g of it', async () => {
+    off.products['5000000000128'] = { name: 'Peach Yoghurt', quantity: '125 g', nutritionPer100g: { kcal: 96 } };
+    await api.post('/api/scan/add', { barcode: '5000000000128', locationId: loc.fridge.id });
+    const [pot] = await api.get<FoodResultDto[]>('/api/foods/search?q=peach%20yoghurt');
+    expect(pot).toMatchObject({ source: 'stock', eatBy: null, unitGrams: 125, kcalPerServing: 120 });
   });
 
   it('a barcode named by hand shows its calories', async () => {
-    const unknown = await api.get<BarcodeFoodDto>('/api/foods/barcode/0987654321');
-    await api.patch(`/api/products/${unknown.productId}`, { name: 'Corner shop samosa', packAmount: 120, packUnit: 'g', nutritionPer100g: { kcal: 250 } });
-    expect(await api.get<FoodResultDto>(`/api/foods/product/${unknown.productId}`)).toMatchObject({ title: 'Corner shop samosa', kcalPerServing: 300, servingLabel: '1 pack (120g)' });
+    // Log food names it the way the sheet does: a product with its barcode, then How much?
+    const p = await api.post<ProductDto>('/api/products', { name: 'Corner shop samosa', barcodes: ['0987654321'], packAmount: 120, packUnit: 'g', nutritionPer100g: { kcal: 250 } });
+    expect(await api.get<FoodResultDto>(`/api/foods/product/${p.id}`)).toMatchObject({ title: 'Corner shop samosa', kcalPerServing: 300, servingLabel: '1 pack (120g)' });
+    expect((await api.get<BarcodeFoodDto>('/api/foods/barcode/0987654321')).named).toBe(true);
   });
 });
 

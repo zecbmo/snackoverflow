@@ -4,6 +4,7 @@ import type {
   LocationDto,
   ProductDto,
   ScanAddResult,
+  ScanResult,
   ScanUseResult,
   StockChangeDto,
   StockItemDto,
@@ -69,24 +70,24 @@ describe('scan in', () => {
     expect(stock.every((s) => s.locationId === loc.fridge.id)).toBe(true);
   });
 
-  it('adds unknown barcodes to name later, and fills in the size once named', async () => {
-    const r = await scanAdd(MYSTERY, loc.cupboard.id);
-    expect(r.known).toBe(false);
-    expect(r.change.item.productName).toBe('Unnamed product');
-    expect(r.change.item.bestBefore).toBeNull();
-    expect(await api.get<ProductDto[]>('/api/products?unnamed=1')).toHaveLength(1);
+  it('saves nothing for an unknown barcode until it is named, then adds the product and its packs together', async () => {
+    const r = await api.post<ScanResult>('/api/scan/add', { barcode: MYSTERY, locationId: loc.cupboard.id });
+    expect(r).toMatchObject({ status: 'unknown', known: false, barcode: MYSTERY, locationId: loc.cupboard.id });
+    // Nothing in stock or the product list: walking away leaves nothing behind.
+    expect(await api.get<StockItemDto[]>('/api/stock')).toEqual([]);
+    expect(await api.get<ProductDto[]>('/api/products')).toEqual([]);
     const beans = (await api.get<{ id: string; name: string }[]>('/api/ingredients')).find((i) => i.name === 'Baked beans')!;
-    const named = await api.patch<ProductDto>(`/api/products/${r.product.id}`, {
-      name: 'Spicy beans',
-      packAmount: 400,
-      packUnit: 'g',
-      ingredientId: beans.id,
-    });
-    expect(named).toMatchObject({ name: 'Spicy beans', packGrams: 400, ingredientName: 'Baked beans' });
-    const [item] = await api.get<StockItemDto[]>('/api/stock');
-    expect(item).toMatchObject({ initialGrams: 400, remainingGrams: 400, productName: 'Spicy beans' });
+    const named = await api.post<ScanAddResult>('/api/scan/new', { barcode: MYSTERY, locationId: loc.cupboard.id, count: 2, name: 'Spicy beans', packAmount: 400, packUnit: 'g', ingredientId: beans.id, nutritionPer100g: { kcal: 85 } });
+    expect(named).toMatchObject({ status: 'added', known: true, product: { name: 'Spicy beans', packGrams: 400, ingredientName: 'Baked beans', source: 'scan', barcodes: [MYSTERY] } });
+    // Two packs, both dated from the tinned-food shelf life (it was a cupboard pack with no date).
+    const stock = await api.get<StockItemDto[]>('/api/stock');
+    expect(stock).toHaveLength(2);
+    expect(stock.every((s) => s.initialGrams === 400 && s.productName === 'Spicy beans' && s.bestBefore !== null && s.bestBefore === stock[0]!.bestBefore)).toBe(true);
     // Next scan is recognised by everyone.
     expect((await scanAdd(MYSTERY)).known).toBe(true);
+    // Naming it again from another phone that had it open: theirs is used, not a second product.
+    await api.post<ScanAddResult>('/api/scan/new', { barcode: MYSTERY, name: 'Beans again' });
+    expect((await api.get<ProductDto[]>('/api/products')).map((p) => p.name)).toEqual(['Spicy beans']);
   });
 
   it('puts packs scanned into the freezer in frozen', async () => {
@@ -395,7 +396,7 @@ describe('locations and products', () => {
   });
 
   it('merges duplicate products', async () => {
-    const a = await scanAdd(MYSTERY, loc.cupboard.id);
+    const a = await api.post<ScanAddResult>('/api/scan/new', { barcode: MYSTERY, locationId: loc.cupboard.id, name: 'Beans from the corner shop' });
     const b = await scanAdd(BEANS, loc.cupboard.id);
     await api.post(`/api/products/${a.product.id}/merge`, { intoId: b.product.id });
     const stock = await api.get<StockItemDto[]>('/api/stock');

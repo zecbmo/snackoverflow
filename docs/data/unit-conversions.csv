@@ -46,3 +46,8 @@ count,sausage,60,g,standard pork sausage
 count,bread_slice,40,g,medium sliced loaf
 count,tin_400,400,g,"standard tin (chopped tomatoes, beans)"
 count,stock_cube,10,g,
+count,pear,170,g,medium
+count,lime,65,g,
+count,orange,160,g,medium with peel
+count,wrap,60,g,large tortilla
+count,bread_roll,60,g,white roll

@@ -4,18 +4,17 @@
  */
 import type { ReactNode } from 'react';
 import { NavLink } from 'react-router';
-import { useProducts, useUnmatched } from '../lib/queries';
+import { useUnmatched } from '../lib/queries';
 import { Icon, type IconName } from './Icon';
 
 export const SETTINGS_PATHS = ['/settings', '/shelf-life', '/products', '/ingredients', '/unmatched', '/swap-groups', '/takeaways', '/locations', '/people', '/notifications', '/profile'];
 
 export function SettingsShell({ children }: { children: ReactNode }) {
-  const unnamed = useProducts('', true).data?.length ?? 0;
   const unmatched = useUnmatched().data?.filter((g) => !g.ignored).length ?? 0;
   const links: { to: string; label: string; icon: IconName; badge?: string; end?: boolean }[] = [
     { to: '/settings', label: 'General', icon: 'sliders' },
     { to: '/shelf-life', label: 'Shelf life', icon: 'calendar' },
-    { to: '/products', label: 'Products & barcodes', icon: 'tag', badge: unnamed ? `${unnamed} new` : undefined },
+    { to: '/products', label: 'Products & barcodes', icon: 'tag' },
     { to: '/ingredients', label: 'Ingredients & units', icon: 'leaf' },
     { to: '/unmatched', label: 'Unmatched ingredients', icon: 'recipe', badge: unmatched ? `${unmatched} to fix` : undefined },
     { to: '/swap-groups', label: 'Swap groups', icon: 'move' },

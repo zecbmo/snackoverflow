@@ -16,7 +16,7 @@ test('fill in an unknown product from a photo of its pack', async ({ page }, inf
   await expect(page.getByLabel('Name')).toHaveValue('Oat Drink');
   await expect(page.getByLabel('Pack size')).toHaveValue('1');
   await expect(page.getByLabel('Brand')).toHaveValue('Oaty');
-  await page.getByRole('button', { name: 'Save' }).click();
+  await page.getByRole('button', { name: 'Add it', exact: true }).click();
   await expect(page.getByText("Everyone's phone will know Oat Drink now.")).toBeVisible();
 });
 

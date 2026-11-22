@@ -18,11 +18,19 @@ test('scan in, use and undo', async ({ page }, info) => {
   await expect(card).toContainText(milk);
   await expect(card).toContainText('(estimated)');
 
-  // Unknown barcode: a sheet asks what it is.
+  // An unknown barcode you don't name is never saved: walking away leaves nothing behind.
+  const skipped = info.project.name === 'phone' ? '5000000000980' : '5000000000981';
+  await typeBarcode(page, skipped);
+  await expect(page.getByRole('heading', { name: 'What is it?' })).toBeVisible();
+  await page.getByRole('button', { name: "Don't add it" }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'not added yet' })).toBeVisible();
+  await expect(page.getByLabel('1 scanned')).toBeVisible();
+
+  // Unknown barcode: a sheet asks what it is, and it's added once named.
   await typeBarcode(page, unknown);
   await expect(page.getByRole('heading', { name: 'What is it?' })).toBeVisible();
   await page.getByLabel('Name').fill(unknownName);
-  await page.getByRole('button', { name: 'Save' }).click();
+  await page.getByRole('button', { name: 'Add it', exact: true }).click();
   await expect(page.getByText(`Everyone's phone will know ${unknownName} now.`)).toBeVisible();
 
   await expect(page.getByLabel('2 scanned')).toBeVisible();
@@ -35,6 +43,8 @@ test('scan in, use and undo', async ({ page }, info) => {
   const row = (name: string) => page.getByRole('button', { name: new RegExp(`^${name}, `) });
   await expect(row(milk)).toBeVisible();
   await expect(row(unknownName)).toBeVisible();
+  await expect(page.getByText(skipped)).toHaveCount(0);
+  await expect(page.getByText('Unnamed product')).toHaveCount(0);
 
   // Use it all straight from the row, then undo.
   await page.getByRole('button', { name: `Use ${milk}`, exact: true }).click();
